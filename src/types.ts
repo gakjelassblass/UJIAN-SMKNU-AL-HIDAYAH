@@ -8,7 +8,6 @@ export interface User {
   name: string;
   kelas?: string;
   logoUrl?: string;
-  fullscreenLockExam?: boolean; // true = Fullscreen Terkunci Otomatis, false = Layar Normal
 }
 
 export interface Class {
@@ -35,6 +34,7 @@ export interface AppSettings {
   cameraSnapshotInterval?: number; // in seconds
   cameraQuality?: number; // 0 to 1 (e.g., 0.3 for 30%)
   isStartEndPhotoEnabled?: boolean;
+  fullscreenLockExam?: boolean; // true = Fullscreen Terkunci Otomatis untuk semua peserta, false = Layar Normal
 }
 
 export interface TimeSlot {
@@ -111,4 +111,7 @@ export interface Attempt {
   latestCameraSnapshot?: string; // Base64 image
   lastActiveAt?: number;
   questionOrder?: string[]; // Array of question IDs in shuffled order
+  isPaused?: boolean;
+  pausedAt?: number | null;
+  remainingSeconds?: number | null;
 }

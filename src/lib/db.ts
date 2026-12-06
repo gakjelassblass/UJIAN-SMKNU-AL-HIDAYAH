@@ -100,6 +100,7 @@ export const initDB = async () => {
         id: 'app-settings',
         appName: 'Ujian Online',
         institutionName: 'Institusi',
+        fullscreenLockExam: true,
       });
     }
   } catch (error) {
@@ -232,7 +233,7 @@ export const db = {
     },
     update: async (settings: AppSettings) => {
       try {
-        await setDoc(doc(firestore, 'settings', 'app-settings'), sanitizeData(settings));
+        await setDoc(doc(firestore, 'settings', 'app-settings'), sanitizeData(settings), { merge: true });
       } catch (error) {
         handleFirestoreError(error, OperationType.WRITE, 'settings/app-settings');
       }

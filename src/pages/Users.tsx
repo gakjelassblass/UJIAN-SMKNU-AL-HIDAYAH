@@ -4,7 +4,7 @@ import { db } from '../lib/db';
 import { toast } from 'sonner';
 import { User, Class } from '../types';
 import { cn } from '../lib/utils';
-import { Plus, Edit, Trash2, Users as UsersIcon, GraduationCap, ShieldCheck } from 'lucide-react';
+import { Plus, Edit, Trash2, Users as UsersIcon, GraduationCap, ShieldCheck, X } from 'lucide-react';
 
 import ConfirmModal from '../components/ConfirmModal';
 
@@ -190,97 +190,116 @@ export default function Users() {
       </div>
 
       {isAdding && (
-        <div className="bg-white shadow sm:rounded-lg overflow-hidden border-2 border-emerald-500">
-          <div className="bg-emerald-500 px-4 py-3">
-            <h3 className="text-lg font-bold text-white">
-              {editingId ? 'Edit Pengguna' : `Tambah ${formData.role === 'admin' ? 'Admin' : formData.role === 'teacher' ? 'Guru' : 'Siswa'} Baru`}
-            </h3>
-          </div>
-          <div className="p-6">
-            <form onSubmit={handleSubmit} autoComplete="off">
-              <div className="grid grid-cols-6 gap-6">
-                <div className="col-span-6 sm:col-span-3">
-                  <label htmlFor="name" className="block text-sm font-medium text-gray-700">
-                    Nama Lengkap
-                  </label>
-                  <input
-                    type="text"
-                    name="name"
-                    id="name"
-                    required
-                    value={formData.name}
-                    onChange={e => setFormData({...formData, name: e.target.value})}
-                    className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-emerald-500 focus:ring-emerald-500 sm:text-sm px-3 py-2 border"
-                  />
-                </div>
-
-                <div className="col-span-6 sm:col-span-3">
-                  <label htmlFor="username" className="block text-sm font-medium text-gray-700">
-                    Username
-                  </label>
-                  <input
-                    type="text"
-                    name="username"
-                    id="username"
-                    required
-                    value={formData.username}
-                    onChange={e => setFormData({...formData, username: e.target.value})}
-                    className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-emerald-500 focus:ring-emerald-500 sm:text-sm px-3 py-2 border"
-                  />
-                </div>
-
-                <div className="col-span-6 sm:col-span-3">
-                  <label htmlFor="password" className="block text-sm font-medium text-gray-700">
-                    Password
-                  </label>
-                  <input
-                    type="text"
-                    name="password"
-                    id="password"
-                    required
-                    value={formData.password}
-                    onChange={e => setFormData({...formData, password: e.target.value})}
-                    className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-emerald-500 focus:ring-emerald-500 sm:text-sm px-3 py-2 border"
-                  />
-                </div>
-
-                {formData.role === 'student' && (
+        <div
+          className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          onClick={resetForm}
+        >
+          <div
+            className="bg-white rounded-2xl shadow-2xl max-w-xl w-full overflow-hidden border border-gray-100 animate-in fade-in zoom-in-95 duration-200"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="bg-emerald-600 px-6 py-4 flex items-center justify-between">
+              <h3 className="text-lg font-bold text-white">
+                {editingId ? 'Edit Pengguna' : `Tambah ${formData.role === 'admin' ? 'Admin' : formData.role === 'teacher' ? 'Guru' : 'Siswa'} Baru`}
+              </h3>
+              <button
+                type="button"
+                onClick={resetForm}
+                className="p-1.5 rounded-lg text-emerald-100 hover:text-white hover:bg-white/10 transition-colors"
+                aria-label="Tutup"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div className="p-6 max-h-[85vh] overflow-y-auto">
+              <form onSubmit={handleSubmit} autoComplete="off">
+                <div className="grid grid-cols-6 gap-5">
                   <div className="col-span-6 sm:col-span-3">
-                    <label htmlFor="kelas" className="block text-sm font-medium text-gray-700">
-                      Kelas
+                    <label htmlFor="name" className="block text-sm font-medium text-gray-700">
+                      Nama Lengkap
                     </label>
-                    <select
-                      name="kelas"
-                      id="kelas"
+                    <input
+                      type="text"
+                      name="name"
+                      id="name"
                       required
-                      value={formData.kelas}
-                      onChange={e => setFormData({...formData, kelas: e.target.value})}
+                      autoFocus
+                      value={formData.name}
+                      onChange={e => setFormData({...formData, name: e.target.value})}
                       className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-emerald-500 focus:ring-emerald-500 sm:text-sm px-3 py-2 border"
-                    >
-                      <option value="">-- Pilih Kelas --</option>
-                      {classes.map(cls => (
-                        <option key={cls.id} value={cls.name}>{cls.name}</option>
-                      ))}
-                    </select>
+                    />
                   </div>
-                )}
-              </div>
-              <div className="mt-6 flex justify-end gap-3">
-                <button
-                  type="button"
-                  onClick={resetForm}
-                  className="rounded-md border border-gray-300 bg-white py-2 px-4 text-sm font-medium text-gray-700 shadow-sm hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:ring-offset-2"
-                >
-                  Batal
-                </button>
-                <button
-                  type="submit"
-                  className="inline-flex justify-center rounded-md border border-transparent bg-emerald-600 py-2 px-4 text-sm font-medium text-white shadow-sm hover:bg-emerald-700 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:ring-offset-2"
-                >
-                  {editingId ? 'Simpan Perubahan' : 'Simpan Pengguna'}
-                </button>
-              </div>
-            </form>
+
+                  <div className="col-span-6 sm:col-span-3">
+                    <label htmlFor="username" className="block text-sm font-medium text-gray-700">
+                      Username
+                    </label>
+                    <input
+                      type="text"
+                      name="username"
+                      id="username"
+                      required
+                      value={formData.username}
+                      onChange={e => setFormData({...formData, username: e.target.value})}
+                      className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-emerald-500 focus:ring-emerald-500 sm:text-sm px-3 py-2 border"
+                    />
+                  </div>
+
+                  <div className="col-span-6 sm:col-span-3">
+                    <label htmlFor="password" className="block text-sm font-medium text-gray-700">
+                      Password
+                    </label>
+                    <input
+                      type="text"
+                      name="password"
+                      id="password"
+                      required
+                      value={formData.password}
+                      onChange={e => setFormData({...formData, password: e.target.value})}
+                      className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-emerald-500 focus:ring-emerald-500 sm:text-sm px-3 py-2 border"
+                    />
+                  </div>
+
+                  {formData.role === 'student' && (
+                    <div className="col-span-6 sm:col-span-3">
+                      <label htmlFor="kelas" className="block text-sm font-medium text-gray-700">
+                        Kelas
+                      </label>
+                      <select
+                        name="kelas"
+                        id="kelas"
+                        required
+                        value={formData.kelas}
+                        onChange={e => setFormData({...formData, kelas: e.target.value})}
+                        className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-emerald-500 focus:ring-emerald-500 sm:text-sm px-3 py-2 border"
+                      >
+                        <option value="">-- Pilih Kelas --</option>
+                        {classes.map(cls => (
+                          <option key={cls.id} value={cls.name}>{cls.name}</option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                </div>
+                <div className="mt-6 pt-4 border-t border-gray-100 flex justify-end gap-3">
+                  <button
+                    type="button"
+                    onClick={resetForm}
+                    className="rounded-lg border border-gray-300 bg-white py-2 px-4 text-sm font-medium text-gray-700 shadow-sm hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:ring-offset-2"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="submit"
+                    className="inline-flex justify-center rounded-lg border border-transparent bg-emerald-600 py-2 px-4 text-sm font-semibold text-white shadow-sm hover:bg-emerald-700 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:ring-offset-2"
+                  >
+                    {editingId ? 'Simpan Perubahan' : 'Simpan Pengguna'}
+                  </button>
+                </div>
+              </form>
+            </div>
           </div>
         </div>
       )}

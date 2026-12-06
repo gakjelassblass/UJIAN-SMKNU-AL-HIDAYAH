@@ -4,7 +4,7 @@ import { useAuth } from '../lib/auth';
 import { db } from '../lib/db';
 import { Exam, Attempt, Answer, ExamSchedule, TimeSlot, AppSettings, Question } from '../types';
 import { toast } from 'sonner';
-import { Clock, AlertCircle, Camera, XCircle, Trophy, Award, CheckCircle2, ArrowRight, Maximize, Lock, ShieldAlert, Monitor } from 'lucide-react';
+import { Clock, AlertCircle, Camera, XCircle, Trophy, Award, CheckCircle2, ArrowRight, Maximize, Lock, ShieldAlert, Monitor, LogOut, PauseCircle } from 'lucide-react';
 import { cn, shuffleArrayWithSeed } from '../lib/utils';
 import { gradeEssayAnswer } from '../lib/documentParser';
 import ConfirmModal from '../components/ConfirmModal';
@@ -14,13 +14,12 @@ export default function TakeExam() {
   const { user } = useAuth();
   const navigate = useNavigate();
   
-  // Mode Layar: true = Layar Penuh Terkunci (default), false = Layar Normal (sesuai profil pengguna)
-  const isFullscreenLockEnabled = user?.fullscreenLockExam !== false;
-  
   const [exam, setExam] = useState<Exam | null>(null);
   const [schedule, setSchedule] = useState<ExamSchedule | null>(null);
   const [attempt, setAttempt] = useState<Attempt | null>(null);
   const [appSettings, setAppSettings] = useState<AppSettings | null>(null);
+  // Mode Layar: true = Layar Penuh Terkunci (default), false = Layar Normal (mengikuti pengaturan global Admin)
+  const isFullscreenLockEnabled = appSettings?.fullscreenLockExam !== false;
   const [timeLeft, setTimeLeft] = useState<number>(0);
   const [answers, setAnswers] = useState<Record<string, Answer>>({});
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -29,8 +28,14 @@ export default function TakeExam() {
   const [cameraActive, setCameraActive] = useState(false);
   const [isCameraReady, setIsCameraReady] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [isFullscreenUnlockedByShortcut, setIsFullscreenUnlockedByShortcut] = useState(false);
+  const pressedKeysRef = useRef<Set<string>>(new Set());
+  const lastEscWarningRef = useRef<number>(0);
   const [currentPage, setCurrentPage] = useState(1);
   const [isConfirmModalOpen, setIsConfirmModalOpen] = useState(false);
+  const [isPauseSimModalOpen, setIsPauseSimModalOpen] = useState(false);
+  const [isExitSimModalOpen, setIsExitSimModalOpen] = useState(false);
+  const [isPausing, setIsPausing] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [hasTakenInitialSnapshot, setHasTakenInitialSnapshot] = useState(false);
   const [submissionResult, setSubmissionResult] = useState<{
@@ -46,8 +51,35 @@ export default function TakeExam() {
   } | null>(null);
   const questionsPerPage = 10;
 
+  const lockKeyboardControls = async () => {
+    try {
+      const kb = (navigator as any).keyboard;
+      if (kb && typeof kb.lock === 'function') {
+        try {
+          await kb.lock(['Escape', 'KeyN', 'KeyH']);
+        } catch {
+          await kb.lock(['Escape']);
+        }
+      }
+    } catch (err) {
+      console.warn('Keyboard lock not supported in this context:', err);
+    }
+  };
+
+  const unlockKeyboardControls = () => {
+    try {
+      const kb = (navigator as any).keyboard;
+      if (kb && typeof kb.unlock === 'function') {
+        kb.unlock();
+      }
+    } catch (err) {
+      console.warn('Keyboard unlock failed:', err);
+    }
+  };
+
   const requestFullScreen = async () => {
     try {
+      setIsFullscreenUnlockedByShortcut(false);
       const elem = document.documentElement as any;
       if (elem.requestFullscreen) {
         await elem.requestFullscreen();
@@ -59,6 +91,9 @@ export default function TakeExam() {
         await elem.msRequestFullscreen();
       }
       setIsFullscreen(true);
+      if (isFullscreenLockEnabled) {
+        await lockKeyboardControls();
+      }
     } catch (err) {
       console.warn('Fullscreen request failed:', err);
     }
@@ -66,6 +101,7 @@ export default function TakeExam() {
 
   const exitFullScreen = async () => {
     try {
+      unlockKeyboardControls();
       const doc = document as any;
       if (doc.fullscreenElement || doc.webkitFullscreenElement || doc.mozFullScreenElement || doc.msFullscreenElement) {
         if (doc.exitFullscreen) {
@@ -130,11 +166,15 @@ export default function TakeExam() {
             return;
           }
           setAttempt(existingAttempt);
-          setAnswers(existingAttempt.answers);
-          
-          const elapsed = Math.floor((Date.now() - existingAttempt.startTime) / 1000);
-          const remaining = ((foundExam.durationMinutes || 60) * 60) - elapsed;
-          setTimeLeft(Math.max(0, remaining));
+          setAnswers(existingAttempt.answers || {});
+
+          if (existingAttempt.isPaused && typeof existingAttempt.remainingSeconds === 'number') {
+            setTimeLeft(Math.max(1, existingAttempt.remainingSeconds));
+          } else {
+            const elapsed = Math.floor((Date.now() - existingAttempt.startTime) / 1000);
+            const remaining = ((foundExam.durationMinutes || 60) * 60) - elapsed;
+            setTimeLeft(Math.max(0, remaining));
+          }
         } else {
           // Find an admin to be the default korektor for simulations if not set in exam
           const allUsers = await db.users.getAll();
@@ -261,6 +301,24 @@ export default function TakeExam() {
 
   const totalPages = orderedQuestions.length > 0 ? Math.ceil(orderedQuestions.length / questionsPerPage) : 0;
   const currentQuestions = orderedQuestions.slice((currentPage - 1) * questionsPerPage, currentPage * questionsPerPage);
+  const answeredCount = React.useMemo(() => {
+    return orderedQuestions.filter(q => (answers[q.id]?.value || '').trim() !== '').length;
+  }, [orderedQuestions, answers]);
+  const allAnswered = orderedQuestions.length > 0 && answeredCount >= orderedQuestions.length;
+  const unansweredCount = Math.max(0, orderedQuestions.length - answeredCount);
+
+  const jumpToFirstUnanswered = () => {
+    const firstUnansweredIdx = orderedQuestions.findIndex(
+      (q) => !(answers[q.id]?.value || '').trim()
+    );
+    if (firstUnansweredIdx >= 0) {
+      const targetPage = Math.floor(firstUnansweredIdx / questionsPerPage) + 1;
+      setCurrentPage(targetPage);
+      setTimeout(() => {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }, 50);
+    }
+  };
 
   const handleSubmit = React.useCallback(async () => {
     if (!attempt || !exam || isSubmitting) return;
@@ -366,6 +424,43 @@ export default function TakeExam() {
     }
   }, [attempt, exam, answers, isSubmitting, takeSnapshot, appSettings]);
 
+  const handlePauseSimulation = React.useCallback(async () => {
+    if (!attempt || !exam?.isSimulation || isPausing || isSubmitting) return;
+
+    try {
+      setIsPausing(true);
+      const pausedAttempt: Attempt = {
+        ...attempt,
+        answers,
+        isPaused: true,
+        pausedAt: Date.now(),
+        remainingSeconds: Math.max(1, timeLeft),
+        lastActiveAt: Date.now()
+      };
+
+      setAttempt(pausedAttempt);
+      setIsPauseSimModalOpen(false);
+      setIsExitSimModalOpen(false);
+
+      await db.attempts.update(pausedAttempt);
+
+      if ((window as any).localStream) {
+        (window as any).localStream.getTracks().forEach((track: any) => track.stop());
+        (window as any).localStream = null;
+      }
+      setCameraActive(false);
+
+      await exitFullScreen();
+      toast.success('Simulasi dijeda. Anda dapat melanjutkannya kembali dari Dashboard.');
+      navigate('/dashboard');
+    } catch (error) {
+      console.error('Error pausing simulation:', error);
+      toast.error('Gagal menjeda simulasi. Silakan coba lagi.');
+    } finally {
+      setIsPausing(false);
+    }
+  }, [attempt, exam?.isSimulation, isPausing, isSubmitting, answers, timeLeft, navigate]);
+
   const [cameraError, setCameraError] = useState<string | null>(null);
 
   const startCamera = React.useCallback(async () => {
@@ -425,7 +520,7 @@ export default function TakeExam() {
   }, [attempt?.id, attempt?.endTime, startCamera]);
 
   useEffect(() => {
-    if (!attempt || attempt.endTime || (!schedule && !exam?.isSimulation)) return;
+    if (!attempt || attempt.endTime || attempt.isPaused || (!schedule && !exam?.isSimulation)) return;
 
     const timer = setInterval(async () => {
       // Check strict time end
@@ -454,7 +549,7 @@ export default function TakeExam() {
 
     // Ping timer to keep student "online" without taking photos
     const pingTimer = setInterval(() => {
-      if (attempt) {
+      if (attempt && !attempt.isPaused) {
         const now = Date.now();
         db.attempts.update({
           ...attempt,
@@ -469,7 +564,7 @@ export default function TakeExam() {
       clearInterval(timer);
       clearInterval(pingTimer);
     };
-  }, [attempt?.id, attempt?.endTime, answers, schedule, exam?.isSimulation, handleSubmit]);
+  }, [attempt?.id, attempt?.endTime, attempt?.isPaused, answers, schedule, exam?.isSimulation, handleSubmit]);
 
   // Take snapshot when exam starts
   useEffect(() => {
@@ -545,9 +640,21 @@ export default function TakeExam() {
     };
   }, []);
 
-  // Prevent closing tab / navigating away while taking exam
+  // Keep Escape locked while in locked fullscreen mode (unlockable only via Ctrl + N + H)
   useEffect(() => {
-    if (isCameraReady && !attempt?.endTime && !submissionResult) {
+    if (isFullscreenLockEnabled && !isFullscreenUnlockedByShortcut && isCameraReady && isFullscreen && !attempt?.endTime && !attempt?.isPaused && !isPausing && !submissionResult) {
+      lockKeyboardControls();
+      return () => {
+        unlockKeyboardControls();
+      };
+    } else {
+      unlockKeyboardControls();
+    }
+  }, [isFullscreenLockEnabled, isFullscreenUnlockedByShortcut, isCameraReady, isFullscreen, attempt?.endTime, attempt?.isPaused, isPausing, submissionResult]);
+
+  // Prevent closing tab / navigating away while taking exam (when Fullscreen Lock is enabled by Admin)
+  useEffect(() => {
+    if (isFullscreenLockEnabled && !isFullscreenUnlockedByShortcut && isCameraReady && !attempt?.endTime && !attempt?.isPaused && !isPausing && !submissionResult) {
       const handleBeforeUnload = (e: BeforeUnloadEvent) => {
         e.preventDefault();
         e.returnValue = 'Ujian sedang berlangsung! Jawaban Anda mungkin hilang jika menutup halaman ini.';
@@ -559,11 +666,11 @@ export default function TakeExam() {
         window.removeEventListener('beforeunload', handleBeforeUnload);
       };
     }
-  }, [isCameraReady, attempt?.endTime, submissionResult]);
+  }, [isFullscreenLockEnabled, isFullscreenUnlockedByShortcut, isCameraReady, attempt?.endTime, attempt?.isPaused, isPausing, submissionResult]);
 
-  // Prevent back button navigation during exam
+  // Prevent back button navigation during exam (when Fullscreen Lock is enabled by Admin)
   useEffect(() => {
-    if (isCameraReady && !attempt?.endTime && !submissionResult) {
+    if (isFullscreenLockEnabled && !isFullscreenUnlockedByShortcut && isCameraReady && !attempt?.endTime && !attempt?.isPaused && !isPausing && !submissionResult) {
       history.pushState(null, '', location.href);
       const handlePopState = () => {
         history.pushState(null, '', location.href);
@@ -575,11 +682,11 @@ export default function TakeExam() {
         window.removeEventListener('popstate', handlePopState);
       };
     }
-  }, [isCameraReady, attempt?.endTime, submissionResult]);
+  }, [isFullscreenLockEnabled, isFullscreenUnlockedByShortcut, isCameraReady, attempt?.endTime, attempt?.isPaused, isPausing, submissionResult]);
 
-  // Anti-cheat tab switch warning
+  // Anti-cheat tab switch warning (when Fullscreen Lock is enabled by Admin)
   useEffect(() => {
-    if (isCameraReady && !attempt?.endTime && !submissionResult) {
+    if (isFullscreenLockEnabled && !isFullscreenUnlockedByShortcut && isCameraReady && !attempt?.endTime && !attempt?.isPaused && !isPausing && !submissionResult) {
       const handleVisibilityChange = () => {
         if (document.hidden) {
           toast.error('⚠️ PERINGATAN: Dilarang berpindah tab atau meminimalkan layar ujian!');
@@ -591,38 +698,97 @@ export default function TakeExam() {
         document.removeEventListener('visibilitychange', handleVisibilityChange);
       };
     }
-  }, [isCameraReady, attempt?.endTime, submissionResult]);
+  }, [isFullscreenLockEnabled, isFullscreenUnlockedByShortcut, isCameraReady, attempt?.endTime, attempt?.isPaused, isPausing, submissionResult]);
 
-  // Disable right-click context menu and developer tool shortcuts
+  // Disable Esc, right-click context menu, dev shortcuts, and handle Ctrl + N + H unlock combo
   useEffect(() => {
-    if (isCameraReady && !attempt?.endTime && !submissionResult) {
+    if (isFullscreenLockEnabled && isCameraReady && !attempt?.endTime && !attempt?.isPaused && !isPausing && !submissionResult) {
       const handleContextMenu = (e: MouseEvent) => {
-        e.preventDefault();
+        if (!isFullscreenUnlockedByShortcut) {
+          e.preventDefault();
+        }
       };
       const handleKeyDown = (e: KeyboardEvent) => {
+        pressedKeysRef.current.add(e.code);
+        pressedKeysRef.current.add(e.key.toLowerCase());
+
+        // Block Escape key when fullscreen lock is active
+        if ((e.key === 'Escape' || e.code === 'Escape') && !isFullscreenUnlockedByShortcut) {
+          e.preventDefault();
+          e.stopPropagation();
+          const now = Date.now();
+          if (now - lastEscWarningRef.current > 2000) {
+            lastEscWarningRef.current = now;
+            toast.warning('⚠️ Tombol Esc dinonaktifkan selama Mode Layar Full Terkunci.');
+          }
+          return;
+        }
+
+        // Prevent browser default New Window (Ctrl+N) / History (Ctrl+H) while pressing Ctrl+N+H
+        if (e.ctrlKey && (e.code === 'KeyN' || e.code === 'KeyH' || e.key.toLowerCase() === 'n' || e.key.toLowerCase() === 'h')) {
+          e.preventDefault();
+        }
+
+        // Secret Admin/Proctor Unlock Combo: Control + N + H
+        const hasN = pressedKeysRef.current.has('KeyN') || pressedKeysRef.current.has('n');
+        const hasH = pressedKeysRef.current.has('KeyH') || pressedKeysRef.current.has('h');
+        if (e.ctrlKey && hasN && hasH && !e.repeat) {
+          e.preventDefault();
+          e.stopPropagation();
+          pressedKeysRef.current.clear();
+
+          if (!isFullscreenUnlockedByShortcut) {
+            setIsFullscreenUnlockedByShortcut(true);
+            unlockKeyboardControls();
+            exitFullScreen();
+            toast.success('Mode Layar Full Terkunci dibuka dengan kombinasi Ctrl + N + H.');
+          } else {
+            requestFullScreen();
+            toast.info('Mode Layar Full Terkunci diaktifkan kembali.');
+          }
+          return;
+        }
+
         if (
-          e.key === 'F12' ||
-          (e.ctrlKey && e.shiftKey && (e.key === 'I' || e.key === 'i' || e.key === 'C' || e.key === 'c' || e.key === 'J' || e.key === 'j')) ||
-          (e.ctrlKey && (e.key === 'u' || e.key === 'U'))
+          !isFullscreenUnlockedByShortcut &&
+          (e.key === 'F12' ||
+            (e.ctrlKey && e.shiftKey && (e.key === 'I' || e.key === 'i' || e.key === 'C' || e.key === 'c' || e.key === 'J' || e.key === 'j')) ||
+            (e.ctrlKey && (e.key === 'u' || e.key === 'U')))
         ) {
           e.preventDefault();
         }
       };
 
+      const handleKeyUp = (e: KeyboardEvent) => {
+        pressedKeysRef.current.delete(e.code);
+        pressedKeysRef.current.delete(e.key.toLowerCase());
+        if (!e.ctrlKey) {
+          pressedKeysRef.current.clear();
+        }
+      };
+
+      const handleWindowBlur = () => {
+        pressedKeysRef.current.clear();
+      };
+
       window.addEventListener('contextmenu', handleContextMenu);
-      window.addEventListener('keydown', handleKeyDown);
+      window.addEventListener('keydown', handleKeyDown, { capture: true });
+      window.addEventListener('keyup', handleKeyUp, { capture: true });
+      window.addEventListener('blur', handleWindowBlur);
       return () => {
         window.removeEventListener('contextmenu', handleContextMenu);
-        window.removeEventListener('keydown', handleKeyDown);
+        window.removeEventListener('keydown', handleKeyDown, { capture: true });
+        window.removeEventListener('keyup', handleKeyUp, { capture: true });
+        window.removeEventListener('blur', handleWindowBlur);
       };
     }
-  }, [isCameraReady, attempt?.endTime, submissionResult]);
+  }, [isFullscreenLockEnabled, isFullscreenUnlockedByShortcut, isCameraReady, attempt?.endTime, attempt?.isPaused, isPausing, submissionResult]);
 
   useEffect(() => {
-    if (timeLeft === 0 && attempt && !attempt.endTime) {
+    if (timeLeft === 0 && attempt && !attempt.endTime && !attempt.isPaused && !isPausing) {
       handleSubmit();
     }
-  }, [timeLeft, attempt, handleSubmit]);
+  }, [timeLeft, attempt, isPausing, handleSubmit]);
 
   const handleAnswerChange = (questionId: string, value: string) => {
     const newAnswers = {
@@ -720,9 +886,44 @@ export default function TakeExam() {
                 )}
               </div>
 
+              {exam.isSimulation && attempt.isPaused && (
+                <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 text-left text-xs text-amber-900">
+                  <div className="font-bold flex items-center gap-1.5 text-amber-800 mb-1">
+                    <PauseCircle className="w-4 h-4 text-amber-600" />
+                    Simulasi Dijeda Sebelumnya
+                  </div>
+                  <p>
+                    Progress tersimpan: <strong>{answeredCount}</strong> dari <strong>{orderedQuestions.length}</strong> soal terjawab • Sisa waktu <strong>{formatTime(timeLeft)}</strong>.
+                  </p>
+                </div>
+              )}
+
               <div className="pt-4">
                 <button
                   onClick={async () => {
+                    if (exam.isSimulation && attempt.isPaused) {
+                      const totalDur = (exam.durationMinutes || 60) * 60;
+                      const rem = Math.max(1, attempt.remainingSeconds ?? timeLeft);
+                      const adjustedStartTime = Date.now() - ((totalDur - rem) * 1000);
+                      const resumedAttempt: Attempt = {
+                        ...attempt,
+                        isPaused: false,
+                        pausedAt: null,
+                        remainingSeconds: null,
+                        startTime: adjustedStartTime,
+                        lastActiveAt: Date.now()
+                      };
+                      setAttempt(resumedAttempt);
+                      setTimeLeft(rem);
+                      await db.attempts.update(resumedAttempt);
+
+                      const firstUnansweredIdx = orderedQuestions.findIndex(
+                        (q) => !(answers[q.id]?.value || '').trim()
+                      );
+                      if (firstUnansweredIdx >= 0) {
+                        setCurrentPage(Math.floor(firstUnansweredIdx / questionsPerPage) + 1);
+                      }
+                    }
                     if (isFullscreenLockEnabled) {
                       await requestFullScreen();
                     }
@@ -739,12 +940,24 @@ export default function TakeExam() {
                   {isFullscreenLockEnabled ? (
                     <>
                       <Maximize className="w-5 h-5" />
-                      <span>{cameraActive ? 'MULAI KERJAKAN SOAL (LAYAR PENUH & TERKUNCI)' : 'MENUNGGU KAMERA...'}</span>
+                      <span>
+                        {cameraActive
+                          ? attempt.isPaused
+                            ? 'LANJUTKAN SIMULASI (LAYAR PENUH & TERKUNCI)'
+                            : 'MULAI KERJAKAN SOAL (LAYAR PENUH & TERKUNCI)'
+                          : 'MENUNGGU KAMERA...'}
+                      </span>
                     </>
                   ) : (
                     <>
                       <Monitor className="w-5 h-5" />
-                      <span>{cameraActive ? 'MULAI KERJAKAN SOAL (LAYAR NORMAL)' : 'MENUNGGU KAMERA...'}</span>
+                      <span>
+                        {cameraActive
+                          ? attempt.isPaused
+                            ? 'LANJUTKAN SIMULASI (LAYAR NORMAL)'
+                            : 'MULAI KERJAKAN SOAL (LAYAR NORMAL)'
+                          : 'MENUNGGU KAMERA...'}
+                      </span>
                     </>
                   )}
                 </button>
@@ -759,16 +972,26 @@ export default function TakeExam() {
                     {isFullscreenLockEnabled ? (
                       <>
                         <Lock className="w-3.5 h-3.5 text-emerald-600" />
-                        Mode Layar: Penuh Terkunci (Sesuai Profil)
+                        Mode Layar: Penuh Terkunci (Aturan Admin)
                       </>
                     ) : (
                       <>
                         <Monitor className="w-3.5 h-3.5 text-blue-600" />
-                        Mode Layar: Normal Bebas (Sesuai Profil)
+                        Mode Layar: Normal Bebas (Aturan Admin)
                       </>
                     )}
                   </span>
                 </div>
+
+                {exam.isSimulation && (
+                  <button
+                    type="button"
+                    onClick={() => navigate('/dashboard')}
+                    className="mt-3 text-xs font-semibold text-gray-500 hover:text-gray-700 underline cursor-pointer"
+                  >
+                    Kembali ke Dashboard
+                  </button>
+                )}
 
                 {!cameraActive && (
                   <p className="mt-3 text-[10px] text-red-500 font-medium">
@@ -805,15 +1028,20 @@ export default function TakeExam() {
                 </div>
               </div>
 
-              <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center justify-end gap-2 sm:gap-3">
                 {isFullscreenLockEnabled ? (
                   !isFullscreen ? (
                     <button
                       onClick={requestFullScreen}
-                      className="inline-flex items-center gap-1.5 text-xs font-bold bg-amber-500 hover:bg-amber-600 text-white px-3 py-1.5 rounded-lg shadow-sm transition-colors animate-pulse cursor-pointer"
+                      className={cn(
+                        "inline-flex items-center gap-1.5 text-xs font-bold text-white px-3 py-1.5 rounded-lg shadow-sm transition-colors cursor-pointer",
+                        isFullscreenUnlockedByShortcut
+                          ? "bg-emerald-600 hover:bg-emerald-700"
+                          : "bg-amber-500 hover:bg-amber-600 animate-pulse"
+                      )}
                     >
                       <Maximize className="w-3.5 h-3.5" />
-                      Aktifkan Fullscreen
+                      {isFullscreenUnlockedByShortcut ? 'Kunci Kembali Fullscreen' : 'Aktifkan Fullscreen'}
                     </button>
                   ) : (
                     <div className="hidden sm:inline-flex items-center gap-1.5 text-xs font-bold text-emerald-800 bg-emerald-100/90 px-3 py-1 rounded-full border border-emerald-300">
@@ -834,6 +1062,46 @@ export default function TakeExam() {
                     >
                       <Maximize className="w-3.5 h-3.5" />
                       <span className="hidden md:inline">{isFullscreen ? 'Kecilkan' : 'Perbesar'}</span>
+                    </button>
+                  </div>
+                )}
+
+                {exam.isSimulation && (
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setIsPauseSimModalOpen(true)}
+                      disabled={isPausing || isSubmitting}
+                      className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-300 px-3 py-1.5 rounded-lg transition-colors shadow-xs cursor-pointer disabled:opacity-50"
+                      title="Jeda simulasi sementara dan lanjutkan nanti"
+                    >
+                      <PauseCircle className="w-3.5 h-3.5" />
+                      <span>Jeda</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!allAnswered) {
+                          toast.error(`Masih ada ${unansweredCount} soal yang belum dijawab. Gunakan tombol Jeda jika ingin keluar sementara.`);
+                          return;
+                        }
+                        setIsExitSimModalOpen(true);
+                      }}
+                      disabled={!allAnswered || isPausing || isSubmitting}
+                      className={cn(
+                        "inline-flex items-center gap-1.5 text-xs font-bold border px-3 py-1.5 rounded-lg transition-colors shadow-xs",
+                        allAnswered && !isPausing && !isSubmitting
+                          ? "text-red-700 bg-red-50 hover:bg-red-100 border-red-300 cursor-pointer"
+                          : "text-gray-400 bg-gray-100 border-gray-200 cursor-not-allowed"
+                      )}
+                      title={
+                        allAnswered
+                          ? "Keluar dan kumpulkan hasil simulasi"
+                          : `Jawab semua soal terlebih dahulu (${answeredCount}/${orderedQuestions.length}) untuk membuka tombol Keluar`
+                      }
+                    >
+                      {allAnswered ? <LogOut className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
+                      <span>{allAnswered ? 'Keluar' : `Keluar (${answeredCount}/${orderedQuestions.length})`}</span>
                     </button>
                   </div>
                 )}
@@ -954,18 +1222,51 @@ export default function TakeExam() {
             </div>
           )}
 
-          <div className="mt-8 flex justify-center pb-10">
+          <div className="mt-8 flex flex-col items-center pb-10">
+            {!allAnswered && (
+              <div className="mb-4 max-w-xl w-full bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 text-center shadow-xs">
+                <p className="text-xs sm:text-sm font-bold text-amber-900">
+                  Semua soal wajib diisi sebelum mengumpulkan ({answeredCount}/{orderedQuestions.length} terjawab)
+                </p>
+                <p className="text-xs text-amber-700 mt-0.5">
+                  Masih ada {unansweredCount} soal yang belum dijawab.{' '}
+                  {exam.isSimulation
+                    ? 'Selesaikan semua soal untuk membuka tombol keluar & pengumpulan, atau pilih Jeda di atas untuk melanjutkan nanti.'
+                    : 'Silakan lengkapi seluruh jawaban terlebih dahulu.'}
+                </p>
+                <button
+                  type="button"
+                  onClick={jumpToFirstUnanswered}
+                  className="mt-2 inline-flex items-center gap-1 text-xs font-bold text-amber-800 hover:text-amber-950 underline cursor-pointer"
+                >
+                  Ke Soal yang Belum Terjawab
+                </button>
+              </div>
+            )}
+
             <button
-              onClick={() => setIsConfirmModalOpen(true)}
-              disabled={isSubmitting}
+              onClick={() => {
+                if (!allAnswered) {
+                  toast.error(`Masih ada ${unansweredCount} soal yang belum dijawab!`);
+                  jumpToFirstUnanswered();
+                  return;
+                }
+                setIsConfirmModalOpen(true);
+              }}
+              disabled={!allAnswered || isSubmitting}
               className={cn(
-                "inline-flex items-center px-10 py-4 border border-transparent text-lg font-bold rounded-md shadow-lg text-white transition-all",
-                isSubmitting 
-                  ? "bg-gray-400 cursor-not-allowed" 
-                  : "bg-emerald-600 hover:bg-emerald-700 focus:outline-none"
+                "inline-flex items-center px-10 py-4 border border-transparent text-lg font-bold rounded-md shadow-lg transition-all",
+                !allAnswered || isSubmitting
+                  ? "bg-gray-300 text-gray-500 cursor-not-allowed"
+                  : "bg-emerald-600 hover:bg-emerald-700 text-white focus:outline-none cursor-pointer"
               )}
             >
-              {isSubmitting ? 'Mengumpulkan...' : 'Selesai & Kumpulkan'}
+              {!allAnswered && <Lock className="w-5 h-5 mr-2" />}
+              {isSubmitting
+                ? 'Mengumpulkan...'
+                : allAnswered
+                ? 'Selesai & Kumpulkan'
+                : `Selesai & Kumpulkan (${answeredCount}/${orderedQuestions.length})`}
             </button>
           </div>
 
@@ -973,9 +1274,96 @@ export default function TakeExam() {
             isOpen={isConfirmModalOpen}
             title="Selesai & Kumpulkan"
             message="Apakah Anda yakin ingin mengumpulkan ujian ini? Anda tidak bisa mengubah jawaban setelah ini."
-            onConfirm={handleSubmit}
+            onConfirm={() => {
+              if (!allAnswered) return;
+              handleSubmit();
+            }}
             onCancel={() => setIsConfirmModalOpen(false)}
           />
+
+          <ConfirmModal
+            isOpen={isPauseSimModalOpen}
+            title="Jeda Simulasi"
+            message={`Progress Anda (${answeredCount} dari ${orderedQuestions.length} soal terjawab) dan sisa waktu (${formatTime(timeLeft)}) akan disimpan. Anda dapat melanjutkan simulasi ini lagi kapan saja dari Dashboard.`}
+            confirmText={isPausing ? 'Menjeda...' : 'Ya, Jeda & Keluar'}
+            cancelText="Batal"
+            onConfirm={handlePauseSimulation}
+            onCancel={() => setIsPauseSimModalOpen(false)}
+          />
+
+          {isExitSimModalOpen && (
+            <div className="fixed inset-0 z-50 overflow-y-auto" aria-labelledby="exit-sim-modal-title" role="dialog" aria-modal="true">
+              <div className="flex min-h-screen items-center justify-center px-4 pt-4 pb-20 text-center sm:p-0">
+                <div
+                  className="fixed inset-0 bg-gray-900/60 backdrop-blur-xs transition-opacity"
+                  aria-hidden="true"
+                  onClick={() => setIsExitSimModalOpen(false)}
+                />
+                <div className="relative inline-block transform overflow-hidden rounded-2xl bg-white text-left shadow-2xl transition-all sm:my-8 sm:w-full sm:max-w-lg border border-gray-100">
+                  <div className="bg-white px-5 pt-6 pb-4 sm:p-6">
+                    <div className="flex items-start gap-3">
+                      <div className="flex-shrink-0 w-10 h-10 rounded-full bg-amber-100 flex items-center justify-center text-amber-600">
+                        <AlertCircle className="w-5 h-5" />
+                      </div>
+                      <div className="flex-1">
+                        <h3 className="text-lg font-bold text-gray-900" id="exit-sim-modal-title">
+                          Keluar dari Simulasi
+                        </h3>
+                        <p className="mt-1.5 text-sm text-gray-600">
+                          Apakah Anda yakin ingin mengakhiri ujian?
+                        </p>
+                        <div className="mt-3 rounded-xl bg-amber-50 border border-amber-200 p-3 text-xs text-amber-900">
+                          <div className="font-bold">
+                            Progress Saat Ini: {answeredCount} / {orderedQuestions.length} soal terjawab
+                          </div>
+                          {answeredCount < orderedQuestions.length ? (
+                            <p className="mt-1 text-amber-800">
+                              Soal belum semuanya terjawab. Pilih <strong>Jeda &amp; Keluar</strong> jika Anda ingin menyimpan jawaban dan melanjutkannya nanti, atau pilih <strong>Ya, Akhiri</strong> untuk langsung menilai simulasi.
+                            </p>
+                          ) : (
+                            <p className="mt-1 text-amber-800">
+                              Anda dapat memilih <strong>Jeda &amp; Keluar</strong> untuk memeriksa lagi nanti, atau <strong>Ya, Akhiri</strong> untuk langsung mengumpulkan dan melihat nilai.
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                  <div className="bg-gray-50 px-5 py-3.5 sm:px-6 flex flex-col sm:flex-row-reverse gap-2">
+                    <button
+                      type="button"
+                      disabled={!allAnswered || isSubmitting || isPausing}
+                      onClick={() => {
+                        if (!allAnswered) return;
+                        setIsExitSimModalOpen(false);
+                        handleSubmit();
+                      }}
+                      className="w-full sm:w-auto inline-flex justify-center items-center gap-1.5 rounded-lg border border-transparent shadow-xs px-4 py-2 bg-red-600 text-sm font-bold text-white hover:bg-red-700 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                      Ya
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isSubmitting || isPausing}
+                      onClick={handlePauseSimulation}
+                      className="w-full sm:w-auto inline-flex justify-center items-center gap-1.5 rounded-lg border border-amber-300 shadow-xs px-4 py-2 bg-amber-500 text-sm font-bold text-white hover:bg-amber-600 cursor-pointer disabled:opacity-50"
+                    >
+                      <PauseCircle className="w-4 h-4" />
+                      {isPausing ? 'Menjeda...' : 'Jeda & Lanjutkan Nanti'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isSubmitting || isPausing}
+                      onClick={() => setIsExitSimModalOpen(false)}
+                      className="w-full sm:w-auto inline-flex justify-center items-center rounded-lg border border-gray-300 shadow-xs px-4 py-2 bg-white text-sm font-bold text-gray-700 hover:bg-gray-50 cursor-pointer"
+                    >
+                      Tidak
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
         </>
       )}
 
@@ -1082,8 +1470,8 @@ export default function TakeExam() {
         </div>
       )}
 
-      {/* Fullscreen Lock Screen Overlay (Hanya jika Mode Layar Full Terkunci aktif di Profil) */}
-      {isFullscreenLockEnabled && isCameraReady && !isFullscreen && !attempt?.endTime && !submissionResult && (
+      {/* Fullscreen Lock Screen Overlay (Hanya jika Mode Layar Full Terkunci aktif oleh Admin & belum dibuka via Ctrl+N+H) */}
+      {isFullscreenLockEnabled && !isFullscreenUnlockedByShortcut && isCameraReady && !isFullscreen && !attempt?.endTime && !attempt?.isPaused && !isPausing && !submissionResult && (
         <div className="fixed inset-0 bg-slate-950/95 z-[999] flex items-center justify-center p-6 text-center backdrop-blur-md animate-in fade-in duration-200">
           <div className="max-w-md bg-white rounded-3xl p-8 shadow-2xl border-4 border-amber-500 animate-in zoom-in-95 duration-150">
             <div className="w-16 h-16 bg-amber-100 rounded-2xl mx-auto flex items-center justify-center text-amber-600 mb-4 shadow-inner">
@@ -1091,7 +1479,7 @@ export default function TakeExam() {
             </div>
             <h2 className="text-xl font-black text-gray-900 mb-2 uppercase">Layar Penuh Terputus!</h2>
             <p className="text-gray-600 text-xs sm:text-sm mb-6 leading-relaxed">
-              Ujian dan Simulasi SMK AL-HIDAYAH mewajibkan mode <strong>Layar Penuh (Fullscreen)</strong>. Halaman ini terkunci dan tidak dapat ditutup sampai ujian selesai dikumpulkan.
+              Ujian dan Simulasi {appSettings?.institutionName || 'SMK AL-HIDAYAH'} mewajibkan mode <strong>Layar Penuh (Fullscreen)</strong>. Halaman ini terkunci dan tidak dapat ditutup sampai ujian selesai dikumpulkan.
             </p>
             <button 
               onClick={requestFullScreen}

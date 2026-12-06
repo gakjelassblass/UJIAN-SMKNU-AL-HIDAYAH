@@ -10,6 +10,7 @@ import ConfirmModal from './ConfirmModal';
 export default function Layout() {
   const { user, logout, isLoading } = useAuth();
   const location = useLocation();
+  const isExamRoute = location.pathname.startsWith('/exam/');
   const [appSettings, setAppSettings] = useState<AppSettings | null>(null);
   const [isLogoutModalOpen, setIsLogoutModalOpen] = useState(false);
 
@@ -55,7 +56,10 @@ export default function Layout() {
       <header className="fixed top-0 left-0 right-0 h-16 bg-emerald-800 shadow-md z-30 text-white border-b-0 md:border-b border-emerald-700">
         <div className="flex items-center justify-between h-full w-full">
           {/* Left Area (Sidebar width on Desktop) */}
-          <div className="flex items-center gap-2 sm:gap-4 flex-shrink-0 pl-4 sm:pl-6 h-full overflow-hidden md:w-64 md:border-r md:border-emerald-700">
+          <div className={cn(
+            "flex items-center gap-2 sm:gap-4 flex-shrink-0 pl-4 sm:pl-6 h-full overflow-hidden md:w-64",
+            !isExamRoute && "md:border-r md:border-emerald-700"
+          )}>
             <div className="flex items-center gap-2 flex-shrink-0">
               {displayLogo && <img src={displayLogo} alt="Logo" className="h-10 w-auto max-w-[120px] object-contain" />}
               <div className="flex flex-col leading-tight">
@@ -81,12 +85,14 @@ export default function Layout() {
 
           <div className="flex-1 md:hidden"></div>
 
-          {/* Right Area (Logout on Mobile) */}
-          <div className="flex items-center gap-4 flex-shrink-0 pr-4 sm:pr-6 md:hidden">
-            <button onClick={() => setIsLogoutModalOpen(true)} className="flex items-center justify-center text-emerald-100 hover:text-white transition-colors bg-emerald-900 hover:bg-emerald-700 h-10 w-10 rounded-md">
-              <Power className="h-5 w-5" />
-            </button>
-          </div>
+          {/* Right Area (Logout on Mobile - hidden during exam) */}
+          {!isExamRoute && (
+            <div className="flex items-center gap-4 flex-shrink-0 pr-4 sm:pr-6 md:hidden">
+              <button onClick={() => setIsLogoutModalOpen(true)} className="flex items-center justify-center text-emerald-100 hover:text-white transition-colors bg-emerald-900 hover:bg-emerald-700 h-10 w-10 rounded-md">
+                <Power className="h-5 w-5" />
+              </button>
+            </div>
+          )}
         </div>
       </header>
 
@@ -103,7 +109,8 @@ export default function Layout() {
 
       {/* Main Layout Area */}
       <div className="flex-1 flex pt-16">
-        {/* Sidebar (Desktop) */}
+        {/* Sidebar (Desktop) - Hidden during exam/simulation */}
+        {!isExamRoute && (
         <div className="w-64 bg-emerald-800 shadow-md hidden md:flex flex-col text-white fixed bottom-0 top-16 left-0 z-20 border-r border-emerald-700">
           <div className="flex-1 overflow-y-auto py-4">
             <nav className="space-y-1 px-2">
@@ -155,16 +162,21 @@ export default function Layout() {
             </button>
           </div>
         </div>
+        )}
 
       {/* Main content */}
-      <div className="flex-1 flex flex-col overflow-hidden pb-16 md:pb-0 md:ml-64">
+      <div className={cn(
+        "flex-1 flex flex-col overflow-hidden",
+        !isExamRoute && "pb-16 md:pb-0 md:ml-64"
+      )}>
         <main className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8">
           <Outlet />
         </main>
       </div>
     </div>
 
-    {/* Bottom Navigation (Mobile) */}
+    {/* Bottom Navigation (Mobile) - Hidden during exam/simulation */}
+      {!isExamRoute && (
       <div className="md:hidden fixed bottom-0 left-0 right-0 bg-emerald-800 border-t border-emerald-700 z-20">
         <nav className="flex justify-around">
           {filteredNav.map((item) => {
@@ -191,6 +203,7 @@ export default function Layout() {
           })}
         </nav>
       </div>
+      )}
     </div>
   );
 }

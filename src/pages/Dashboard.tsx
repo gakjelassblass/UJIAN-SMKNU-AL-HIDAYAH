@@ -4,7 +4,7 @@ import { useAuth } from '../lib/auth';
 import { db } from '../lib/db';
 import { toast } from 'sonner';
 import { Users, FileText, CheckCircle, Calendar, Activity, Clock } from 'lucide-react';
-import { Exam, Attempt, User, ExamSchedule, TimeSlot, Class } from '../types';
+import { Exam, Attempt, User, ExamSchedule, TimeSlot, Class, Answer } from '../types';
 import { cn } from '../lib/utils';
 import ConfirmModal from '../components/ConfirmModal';
 
@@ -95,7 +95,7 @@ export default function Dashboard() {
             const student = allUsers.find(u => u.id === attempt.studentId);
             const exam = allExams.find(e => e.id === attempt.examId);
             
-            if (!attempt.endTime) {
+            if (!attempt.endTime && !attempt.isPaused) {
               const schedule = allSchedules.find(s => s.examId === attempt.examId && s.kelas === student?.kelas);
               
               if (student && exam && (schedule || exam.isSimulation)) {
@@ -528,6 +528,15 @@ export default function Dashboard() {
             <ul className="divide-y divide-gray-200">
               {exams.filter(e => e.isSimulation && e.isActive).map((exam) => {
                 const attempt = attempts[exam.id];
+                const answeredCount = attempt?.answers
+                  ? (Object.values(attempt.answers) as Answer[]).filter((a) => a?.value && String(a.value).trim() !== '').length
+                  : 0;
+                const formatRemTime = (secs: number) => {
+                  const m = Math.floor(secs / 60);
+                  const s = secs % 60;
+                  return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
+                };
+
                 return (
                   <li key={exam.id}>
                     <div className="px-4 py-4 sm:px-6 flex items-center justify-between hover:bg-gray-50 transition-colors">
@@ -536,6 +545,17 @@ export default function Dashboard() {
                           <div className="mb-1">
                             <span className="inline-flex items-center px-2.5 py-0.5 rounded-md text-xs font-bold bg-green-100 text-green-800">
                               Skor: {attempt.totalScore?.toFixed(1) || '0'}
+                            </span>
+                          </div>
+                        )}
+                        {attempt && !attempt.endTime && attempt.isPaused && (
+                          <div className="mb-1 flex flex-wrap items-center gap-1.5">
+                            <span className="inline-flex items-center px-2.5 py-0.5 rounded-md text-xs font-bold bg-amber-100 text-amber-800 border border-amber-200">
+                              Dijeda
+                            </span>
+                            <span className="text-[11px] font-medium text-gray-500">
+                              Terjawab {answeredCount}/{exam.questions.length} soal
+                              {typeof attempt.remainingSeconds === 'number' && ` • Sisa waktu ${formatRemTime(attempt.remainingSeconds)}`}
                             </span>
                           </div>
                         )}
@@ -569,9 +589,14 @@ export default function Dashboard() {
                         ) : (
                           <Link
                             to={`/exam/${exam.id}`}
-                            className="inline-flex items-center px-3 py-1.5 border border-transparent text-xs font-bold rounded-md shadow-sm text-white bg-emerald-600 hover:bg-emerald-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-emerald-500 transition-all uppercase tracking-wider"
+                            className={cn(
+                              "inline-flex items-center px-3 py-1.5 border border-transparent text-xs font-bold rounded-md shadow-sm text-white focus:outline-none focus:ring-2 focus:ring-offset-2 transition-all uppercase tracking-wider",
+                              attempt?.isPaused
+                                ? "bg-amber-600 hover:bg-amber-700 focus:ring-amber-500"
+                                : "bg-emerald-600 hover:bg-emerald-700 focus:ring-emerald-500"
+                            )}
                           >
-                            {attempt ? 'Lanjutkan' : 'Mulai Simulasi'}
+                            {attempt ? (attempt.isPaused ? 'Lanjutkan Simulasi' : 'Lanjutkan') : 'Mulai Simulasi'}
                           </Link>
                         )}
                       </div>

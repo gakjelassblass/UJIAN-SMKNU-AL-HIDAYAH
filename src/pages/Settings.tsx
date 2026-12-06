@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useAuth } from '../lib/auth';
 import { db } from '../lib/db';
 import { toast } from 'sonner';
 import { Class, Subject, TimeSlot } from '../types';
@@ -7,6 +8,7 @@ import ConfirmModal from '../components/ConfirmModal';
 import { cn } from '../lib/utils';
 
 export default function Settings() {
+  const { user } = useAuth();
   const [activeTab, setActiveTab] = useState<'classes' | 'subjects' | 'slots' | 'profile'>('profile');
   
   // Profile State
@@ -17,6 +19,7 @@ export default function Settings() {
   const [cameraSnapshotInterval, setCameraSnapshotInterval] = useState(30);
   const [cameraQuality, setCameraQuality] = useState(30);
   const [isStartEndPhotoEnabled, setIsStartEndPhotoEnabled] = useState(false);
+  const [fullscreenLockExam, setFullscreenLockExam] = useState(true);
   const [isSavingProfile, setIsSavingProfile] = useState(false);
   const fileInputRef = React.useRef<HTMLInputElement>(null);
 
@@ -41,9 +44,15 @@ export default function Settings() {
   const [deleteInfo, setDeleteInfo] = useState<{ id: string, type: 'class' | 'subject' | 'slot' } | null>(null);
 
   useEffect(() => {
-    fetchData();
-    loadProfile();
-  }, []);
+    if (user?.role === 'admin') {
+      fetchData();
+      loadProfile();
+    }
+  }, [user?.role]);
+
+  if (user?.role !== 'admin') {
+    return <div>Akses Ditolak</div>;
+  }
 
   const loadProfile = async () => {
     const settings = await db.settings.get();
@@ -55,6 +64,7 @@ export default function Settings() {
       setCameraSnapshotInterval(settings.cameraSnapshotInterval || 30);
       setCameraQuality((settings.cameraQuality || 0.3) * 100);
       setIsStartEndPhotoEnabled(settings.isStartEndPhotoEnabled || false);
+      setFullscreenLockExam(settings.fullscreenLockExam ?? true);
     }
   };
 
@@ -115,7 +125,8 @@ export default function Settings() {
         isContinuousCameraEnabled,
         cameraSnapshotInterval,
         cameraQuality: cameraQuality / 100,
-        isStartEndPhotoEnabled
+        isStartEndPhotoEnabled,
+        fullscreenLockExam
       });
       document.title = `${appName} : ${institutionName}`;
       toast.success('Pengaturan profil berhasil diperbarui!');
@@ -383,6 +394,26 @@ export default function Settings() {
                   <div className="text-sm">
                     <label htmlFor="start-end-photo" className="font-bold text-gray-700">Foto Awal & Akhir Saja</label>
                     <p className="text-gray-500 text-xs">Jika aktif, kamera hanya diakses saat memulai ujian dan sesaat sebelum mengumpulkan jawaban.</p>
+                  </div>
+                </div>
+
+                <div className="flex items-start gap-3 pt-2 border-t border-gray-200 mt-2">
+                  <div className="flex items-center h-5">
+                    <input
+                      id="global-fullscreen-lock"
+                      type="checkbox"
+                      checked={fullscreenLockExam}
+                      onChange={(e) => setFullscreenLockExam(e.target.checked)}
+                      className="h-4 w-4 text-emerald-600 focus:ring-emerald-500 border-gray-300 rounded cursor-pointer"
+                    />
+                  </div>
+                  <div className="text-sm">
+                    <label htmlFor="global-fullscreen-lock" className="font-bold text-gray-700 cursor-pointer">
+                      Pengaturan Layar Ujian & Simulasi: Mode Layar Full (Terkunci)
+                    </label>
+                    <p className="text-gray-500 text-xs">
+                      Jika dicentang, seluruh peserta ujian & simulasi otomatis masuk mode layar penuh terkunci sampai selesai mengumpulkan. Tombol <strong>Esc</strong> dinonaktifkan dan layar hanya dapat dibuka sementara dengan kombinasi <strong>Ctrl + N + H</strong>. Jika tidak dicentang, ujian berjalan di layar normal.
+                    </p>
                   </div>
                 </div>
               </div>
