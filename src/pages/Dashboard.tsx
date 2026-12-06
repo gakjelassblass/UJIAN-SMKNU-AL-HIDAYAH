@@ -164,7 +164,11 @@ export default function Dashboard() {
             }
           }
           
-          const activeSimulations = allExams.filter(e => e.isSimulation && e.isActive);
+          const activeSimulations = allExams.filter(e =>
+            e.isSimulation &&
+            e.isActive &&
+            (!e.targetClasses || e.targetClasses.length === 0 || (!!user.kelas && e.targetClasses.includes(user.kelas)))
+          );
           for (const sim of activeSimulations) {
             const attempt = allAttempts.find(a => a.studentId === user.id && a.examId === sim.id);
             if (attempt) {
@@ -538,12 +542,12 @@ export default function Dashboard() {
             <Activity className="h-5 w-5 text-white" />
             <h3 className="text-md leading-6 font-bold text-white uppercase tracking-wider">Simulasi Ujian</h3>
             <span className="bg-white text-gray-500 text-xs font-bold px-2 py-0.5 rounded-full">
-              {exams.filter(e => e.isSimulation && e.isActive).length}
+              {exams.filter(e => e.isSimulation && e.isActive && (!e.targetClasses || e.targetClasses.length === 0 || (!!user.kelas && e.targetClasses.includes(user.kelas)))).length}
             </span>
           </div>
           <div className="bg-white shadow overflow-hidden sm:rounded-b-lg border border-gray-100 mb-8">
             <ul className="divide-y divide-gray-200">
-              {exams.filter(e => e.isSimulation && e.isActive).map((exam) => {
+              {exams.filter(e => e.isSimulation && e.isActive && (!e.targetClasses || e.targetClasses.length === 0 || (!!user.kelas && e.targetClasses.includes(user.kelas)))).map((exam) => {
                 const attempt = attempts[exam.id];
                 const answeredCount = attempt?.answers
                   ? (Object.values(attempt.answers) as Answer[]).filter((a) => a?.value && String(a.value).trim() !== '').length
@@ -577,7 +581,7 @@ export default function Dashboard() {
                           </div>
                         )}
                         <p className="text-sm font-bold text-emerald-600 truncate">{exam.title}</p>
-                        <div className="mt-1 flex items-center text-xs text-gray-500 gap-4">
+                        <div className="mt-1 flex flex-wrap items-center text-xs text-gray-500 gap-x-4 gap-y-1">
                           <span className="flex items-center gap-1">
                             <Clock className="h-3 w-3" />
                             {exam.durationMinutes || 60} Menit
@@ -586,6 +590,11 @@ export default function Dashboard() {
                             <FileText className="h-3 w-3" />
                             {exam.questions.length} Soal
                           </span>
+                          {exam.targetClasses && exam.targetClasses.length > 0 && (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
+                              Kelas: {exam.targetClasses.join(', ')}
+                            </span>
+                          )}
                         </div>
                       </div>
                       <div className="ml-4 flex-shrink-0">
@@ -621,8 +630,8 @@ export default function Dashboard() {
                   </li>
                 );
               })}
-              {exams.filter(e => e.isSimulation && e.isActive).length === 0 && (
-                <li className="px-4 py-8 text-center text-sm text-gray-500 italic">Belum ada simulasi ujian yang tersedia.</li>
+              {exams.filter(e => e.isSimulation && e.isActive && (!e.targetClasses || e.targetClasses.length === 0 || (!!user.kelas && e.targetClasses.includes(user.kelas)))).length === 0 && (
+                <li className="px-4 py-8 text-center text-sm text-gray-500 italic">Belum ada simulasi ujian yang tersedia untuk kelas Anda.</li>
               )}
             </ul>
           </div>

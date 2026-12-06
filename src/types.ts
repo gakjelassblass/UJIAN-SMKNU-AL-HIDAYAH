@@ -89,6 +89,7 @@ export interface Exam {
   isSimulation?: boolean;
   durationMinutes?: number;
   shuffleQuestions?: boolean; // Acak urutan soal untuk setiap siswa
+  targetClasses?: string[]; // Daftar kelas target khusus untuk simulasi (kosong = semua kelas)
   createdAt: number;
 }
 

@@ -157,6 +157,16 @@ export default function TakeExam() {
       }
 
       if (foundExam.isSimulation) {
+        if (
+          user.role === 'student' &&
+          foundExam.targetClasses &&
+          foundExam.targetClasses.length > 0 &&
+          (!user.kelas || !foundExam.targetClasses.includes(user.kelas))
+        ) {
+          toast.error(`Simulasi ini hanya tersedia untuk kelas: ${foundExam.targetClasses.join(', ')}`);
+          navigate('/dashboard');
+          return;
+        }
         // Simulation logic: no schedule needed
         const existingAttempt = await db.attempts.getByStudentAndExam(user.id, id);
         if (existingAttempt) {

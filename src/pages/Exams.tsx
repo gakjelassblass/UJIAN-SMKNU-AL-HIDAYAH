@@ -72,6 +72,7 @@ export default function Exams() {
     mcqScore: 2,
     essayMaxScore: 4,
     shuffleQuestions: false,
+    targetClasses: [] as string[],
   });
   const [parsedQuestions, setParsedQuestions] = useState<Question[]>([]);
 
@@ -288,6 +289,7 @@ export default function Exams() {
         durationMinutes: formData.durationMinutes,
         mcqScore: formData.mcqScore,
         shuffleQuestions: formData.shuffleQuestions,
+        targetClasses: activeTab === 'simulation' ? formData.targetClasses : [],
         korektorId: activeTab === 'simulation' ? (teachers.find(t => t.role === 'admin')?.id || user.id) : '',
         isSimulation: activeTab === 'simulation'
       };
@@ -323,6 +325,7 @@ export default function Exams() {
         isActive: false,
         durationMinutes: formData.durationMinutes,
         shuffleQuestions: formData.shuffleQuestions,
+        targetClasses: activeTab === 'simulation' ? formData.targetClasses : [],
         isSimulation: activeTab === 'simulation',
         createdAt: Date.now()
       };
@@ -338,7 +341,7 @@ export default function Exams() {
   const resetForm = () => {
     setIsAdding(false);
     setEditingId(null);
-    setFormData({ mapel: '', durationMinutes: 60, mcqScore: 2, essayMaxScore: 4, shuffleQuestions: false });
+    setFormData({ mapel: '', durationMinutes: 60, mcqScore: 2, essayMaxScore: 4, shuffleQuestions: false, targetClasses: [] });
     setParsedQuestions([]);
     setUploadedFileName('');
     setPasteText('');
@@ -353,6 +356,7 @@ export default function Exams() {
       mcqScore: exam.mcqScore || 2,
       essayMaxScore: exam.questions.find(q => q.type === 'essay')?.maxScore || 4,
       shuffleQuestions: exam.shuffleQuestions ?? false,
+      targetClasses: exam.targetClasses || [],
     });
     setParsedQuestions(exam.questions);
     setEditingId(exam.id);
@@ -614,6 +618,67 @@ export default function Exams() {
                   </div>
                 </div>
               </div>
+
+              {/* Opsi Target Kelas Khusus Simulasi */}
+              {activeTab === 'simulation' && (
+                <div className="sm:col-span-6 bg-blue-50/70 p-4 rounded-lg border border-blue-200">
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                    <label className="text-xs font-bold text-gray-800 uppercase tracking-wider">
+                      Target Kelas Peserta Simulasi
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setFormData(prev => ({ ...prev, targetClasses: [] }))}
+                      className={cn(
+                        "text-[11px] font-bold px-2.5 py-1 rounded border transition-colors cursor-pointer",
+                        formData.targetClasses.length === 0
+                          ? "bg-blue-600 text-white border-blue-600"
+                          : "bg-white text-gray-600 border-gray-300 hover:bg-gray-50"
+                      )}
+                    >
+                      Semua Kelas
+                    </button>
+                  </div>
+                  <p className="text-xs text-gray-600 mb-3">
+                    Pilih kelas yang diizinkan membuka simulasi ini (contoh: hanya kelas <strong>XI</strong>). Jika tidak ada yang dipilih (<strong>Semua Kelas</strong>), seluruh peserta dapat membukanya.
+                  </p>
+                  {classes.length > 0 ? (
+                    <div className="flex flex-wrap gap-2">
+                      {classes.map(cls => {
+                        const isSelected = formData.targetClasses.includes(cls.name);
+                        return (
+                          <label
+                            key={cls.id}
+                            className={cn(
+                              "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-bold cursor-pointer transition-all select-none",
+                              isSelected
+                                ? "bg-emerald-600 text-white border-emerald-600 shadow-xs"
+                                : "bg-white text-gray-700 border-gray-300 hover:bg-gray-50"
+                            )}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={isSelected}
+                              onChange={() => {
+                                setFormData(prev => ({
+                                  ...prev,
+                                  targetClasses: isSelected
+                                    ? prev.targetClasses.filter(c => c !== cls.name)
+                                    : [...prev.targetClasses, cls.name]
+                                }));
+                              }}
+                              className="sr-only"
+                            />
+                            <span>{isSelected ? '✓ ' : ''}{cls.name}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <p className="text-xs text-amber-700 italic">Belum ada data kelas. Tambahkan kelas di menu Pengaturan Sistem.</p>
+                  )}
+                </div>
+              )}
 
               {/* Opsi Acak Soal Siswa */}
               <div className="sm:col-span-6 bg-emerald-50/70 p-4 rounded-lg border border-emerald-200">
@@ -1264,6 +1329,18 @@ Skor: 10`}
                       )}>
                         {exam.shuffleQuestions ? '🔀 Soal Diacak' : '🔢 Urutan Asli'}
                       </span>
+                      {exam.isSimulation && (
+                        <span className={cn(
+                          "inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full",
+                          exam.targetClasses && exam.targetClasses.length > 0
+                            ? "bg-blue-100 text-blue-800 border border-blue-300"
+                            : "bg-gray-100 text-gray-600"
+                        )}>
+                          {exam.targetClasses && exam.targetClasses.length > 0
+                            ? `🎯 Target: ${exam.targetClasses.join(', ')}`
+                            : '🌐 Semua Kelas'}
+                        </span>
+                      )}
                     </div>
                     <div className="mt-2 flex items-center text-sm text-gray-500 sm:mt-0 gap-2">
                       <button
