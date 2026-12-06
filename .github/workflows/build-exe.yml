@@ -6,8 +6,6 @@ on:
     paths:
       - 'desktop/**'
       - '.github/workflows/build-exe.yml'
-    tags:
-      - 'v*'
 
 jobs:
   build-windows-exe:
