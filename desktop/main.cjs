@@ -50,6 +50,7 @@ function createWindow() {
     minWidth: 960,
     minHeight: 640,
     title: 'CBT SMK Al-Hidayah',
+    icon: path.join(__dirname, 'icon.ico'),
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),

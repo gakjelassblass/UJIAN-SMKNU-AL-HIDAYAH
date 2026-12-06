@@ -22,9 +22,11 @@
       "main.cjs",
       "preload.cjs",
       "offline.html",
-      "package.json"
+      "package.json",
+      "icon.ico"
     ],
     "win": {
+      "icon": "icon.ico",
       "target": [
         {
           "target": "nsis",
