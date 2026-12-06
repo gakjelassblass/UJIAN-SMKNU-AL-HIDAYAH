@@ -3,9 +3,11 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { useEffect } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
-import { Toaster } from 'sonner';
+import { Toaster, toast } from 'sonner';
 import { AuthProvider } from './lib/auth';
+import { flushPendingAttemptSyncs } from './lib/offlineExamCache';
 import Layout from './components/Layout';
 import Login from './pages/Login';
 import Dashboard from './pages/Dashboard';
@@ -20,6 +22,21 @@ import Profile from './pages/Profile';
 import Grading from './pages/Grading';
 
 export default function App() {
+  useEffect(() => {
+    const syncPending = async () => {
+      const count = await flushPendingAttemptSyncs();
+      if (count > 0) {
+        toast.success(`${count} hasil ujian yang tertunda saat offline berhasil disinkronkan ke server!`);
+      }
+    };
+
+    syncPending();
+    window.addEventListener('online', syncPending);
+    return () => {
+      window.removeEventListener('online', syncPending);
+    };
+  }, []);
+
   return (
     <AuthProvider>
       <Toaster position="top-center" richColors />
@@ -44,4 +61,3 @@ export default function App() {
     </AuthProvider>
   );
 }
-

@@ -8,6 +8,12 @@ import { Clock, AlertCircle, Camera, XCircle, Trophy, Award, CheckCircle2, Arrow
 import { cn, shuffleArrayWithSeed } from '../lib/utils';
 import { gradeEssayAnswer } from '../lib/documentParser';
 import ConfirmModal from '../components/ConfirmModal';
+import {
+  saveExamSessionBackup,
+  loadExamSessionBackup,
+  clearExamSessionBackup,
+  syncAttemptWithTimeout,
+} from '../lib/offlineExamCache';
 
 export default function TakeExam() {
   const { id } = useParams<{ id: string }>();
@@ -18,6 +24,7 @@ export default function TakeExam() {
   const [schedule, setSchedule] = useState<ExamSchedule | null>(null);
   const [attempt, setAttempt] = useState<Attempt | null>(null);
   const [appSettings, setAppSettings] = useState<AppSettings | null>(null);
+  const [strictEndTimeMs, setStrictEndTimeMs] = useState<number | null>(null);
   // Mode Layar: true = Layar Penuh Terkunci (default), false = Layar Normal (mengikuti pengaturan global Admin)
   const isFullscreenLockEnabled = appSettings?.fullscreenLockExam !== false;
   const [timeLeft, setTimeLeft] = useState<number>(0);
@@ -141,56 +148,208 @@ export default function TakeExam() {
   useEffect(() => {
     const fetchExamData = async () => {
       if (!id || !user) return;
-      
-      const foundExam = await db.exams.getById(id);
-      if (!foundExam || !foundExam.isActive) {
-        toast.error('Ujian tidak ditemukan atau belum aktif');
-        navigate('/dashboard');
-        return;
-      }
 
-      setExam(foundExam);
+      const localBackup = loadExamSessionBackup(user.id, id);
 
-      const settings = await db.settings.get();
-      if (settings) {
-        setAppSettings(settings);
-      }
+      const restoreFromBackup = () => {
+        if (!localBackup || localBackup.attempt.endTime) return false;
+        setExam(localBackup.exam);
+        setSchedule(localBackup.schedule);
+        setAppSettings(localBackup.appSettings);
+        setStrictEndTimeMs(localBackup.strictEndTimeMs);
+        setAttempt(localBackup.attempt);
+        setAnswers(localBackup.answers || {});
 
-      if (foundExam.isSimulation) {
-        if (
-          user.role === 'student' &&
-          foundExam.targetClasses &&
-          foundExam.targetClasses.length > 0 &&
-          (!user.kelas || !foundExam.targetClasses.includes(user.kelas))
-        ) {
-          toast.error(`Simulasi ini hanya tersedia untuk kelas: ${foundExam.targetClasses.join(', ')}`);
+        if (localBackup.attempt.isPaused && typeof localBackup.attempt.remainingSeconds === 'number') {
+          setTimeLeft(Math.max(1, localBackup.attempt.remainingSeconds));
+        } else {
+          const durMins = localBackup.exam.isSimulation
+            ? (localBackup.exam.durationMinutes || 60)
+            : (localBackup.schedule?.durationMinutes || 60);
+          const elapsed = Math.floor((Date.now() - localBackup.attempt.startTime) / 1000);
+          setTimeLeft(Math.max(0, durMins * 60 - elapsed));
+        }
+
+        toast.info('Memuat sesi ujian dari penyimpanan lokal perangkat (mode semi-offline).');
+        return true;
+      };
+
+      try {
+        const foundExam = await db.exams.getById(id);
+        if (!foundExam || !foundExam.isActive) {
+          if (!navigator.onLine && restoreFromBackup()) return;
+          toast.error('Ujian tidak ditemukan atau belum aktif');
           navigate('/dashboard');
           return;
         }
-        // Simulation logic: no schedule needed
-        const existingAttempt = await db.attempts.getByStudentAndExam(user.id, id);
-        if (existingAttempt) {
-          if (existingAttempt.endTime) {
-            toast.info('Anda sudah menyelesaikan simulasi ini');
+
+        setExam(foundExam);
+
+        const settings = await db.settings.get();
+        if (settings) {
+          setAppSettings(settings);
+        }
+
+        if (foundExam.isSimulation) {
+          if (
+            user.role === 'student' &&
+            foundExam.targetClasses &&
+            foundExam.targetClasses.length > 0 &&
+            (!user.kelas || !foundExam.targetClasses.includes(user.kelas))
+          ) {
+            toast.error(`Simulasi ini hanya tersedia untuk kelas: ${foundExam.targetClasses.join(', ')}`);
             navigate('/dashboard');
             return;
           }
-          setAttempt(existingAttempt);
-          setAnswers(existingAttempt.answers || {});
+          // Simulation logic: no schedule needed
+          const existingAttempt = await db.attempts.getByStudentAndExam(user.id, id);
+          if (existingAttempt) {
+            if (existingAttempt.endTime) {
+              clearExamSessionBackup(user.id, id);
+              toast.info('Anda sudah menyelesaikan simulasi ini');
+              navigate('/dashboard');
+              return;
+            }
+            const mergedAnswers =
+              localBackup && localBackup.attempt.id === existingAttempt.id
+                ? { ...(existingAttempt.answers || {}), ...(localBackup.answers || {}) }
+                : (existingAttempt.answers || {});
 
-          if (existingAttempt.isPaused && typeof existingAttempt.remainingSeconds === 'number') {
-            setTimeLeft(Math.max(1, existingAttempt.remainingSeconds));
+            const activeAttempt =
+              localBackup && localBackup.attempt.id === existingAttempt.id && localBackup.attempt.isPaused && !existingAttempt.isPaused
+                ? { ...existingAttempt, ...localBackup.attempt, answers: mergedAnswers }
+                : { ...existingAttempt, answers: mergedAnswers };
+
+            setAttempt(activeAttempt);
+            setAnswers(mergedAnswers);
+
+            if (activeAttempt.isPaused && typeof activeAttempt.remainingSeconds === 'number') {
+              setTimeLeft(Math.max(1, activeAttempt.remainingSeconds));
+            } else {
+              const elapsed = Math.floor((Date.now() - activeAttempt.startTime) / 1000);
+              const remaining = ((foundExam.durationMinutes || 60) * 60) - elapsed;
+              setTimeLeft(Math.max(0, remaining));
+            }
+
+            saveExamSessionBackup(user.id, id, {
+              exam: foundExam,
+              schedule: null,
+              appSettings: settings || null,
+              strictEndTimeMs: null,
+              attempt: activeAttempt,
+              answers: mergedAnswers,
+            });
           } else {
-            const elapsed = Math.floor((Date.now() - existingAttempt.startTime) / 1000);
-            const remaining = ((foundExam.durationMinutes || 60) * 60) - elapsed;
-            setTimeLeft(Math.max(0, remaining));
+            // Find an admin to be the default korektor for simulations if not set in exam
+            const allUsers = await db.users.getAll();
+            const admin = allUsers.find(u => u.role === 'admin');
+            
+            const initialQuestionOrder = foundExam.shuffleQuestions
+              ? shuffleArrayWithSeed(foundExam.questions, `${user.id}-${id}`).map(q => q.id)
+              : undefined;
+
+            const newAttempt: Attempt = {
+              id: `attempt-${Date.now()}`,
+              examId: id,
+              studentId: user.id,
+              startTime: Date.now(),
+              answers: {},
+              isGraded: false,
+              questionOrder: initialQuestionOrder,
+              korektorId: foundExam.korektorId || admin?.id || 'admin-default'
+            };
+            if (navigator.onLine) {
+              await Promise.race([db.attempts.add(newAttempt), new Promise(r => setTimeout(r, 3000))]);
+            } else {
+              db.attempts.add(newAttempt).catch(() => {});
+            }
+            setAttempt(newAttempt);
+            setTimeLeft((foundExam.durationMinutes || 60) * 60);
+
+            saveExamSessionBackup(user.id, id, {
+              exam: foundExam,
+              schedule: null,
+              appSettings: settings || null,
+              strictEndTimeMs: null,
+              attempt: newAttempt,
+              answers: {},
+            });
           }
-        } else {
-          // Find an admin to be the default korektor for simulations if not set in exam
-          const allUsers = await db.users.getAll();
-          const admin = allUsers.find(u => u.role === 'admin');
+          return;
+        }
+
+        // Regular exam logic: find schedule for this student's class
+        const allSchedules = await db.schedules.getAll();
+        const foundSchedule = allSchedules.find(s => s.examId === id && s.kelas === user.kelas && s.isActive);
+        
+        if (!foundSchedule) {
+          if (!navigator.onLine && restoreFromBackup()) return;
+          toast.error('Jadwal ujian tidak ditemukan untuk kelas Anda.');
+          navigate('/dashboard');
+          return;
+        }
+
+        const allTimeSlots = await db.timeSlots.getAll();
+        const timeSlot = allTimeSlots.find(ts => ts.id === foundSchedule.timeSlotId);
+
+        const now = Date.now();
+        let start = 0;
+        let end = Infinity;
+        
+        if (foundSchedule.date && timeSlot) {
+          start = new Date(`${foundSchedule.date}T${timeSlot.startTime}`).getTime();
+          end = new Date(`${foundSchedule.date}T${timeSlot.endTime}`).getTime();
+        }
+
+        if (foundSchedule.isStrictTime) {
+          if (now < start) {
+            toast.error(`Ujian ini baru bisa dikerjakan pada ${new Date(foundSchedule.date + 'T00:00:00').toLocaleDateString('id-ID', { dateStyle: 'medium' })} jam ${timeSlot?.startTime}`);
+            navigate('/dashboard');
+            return;
+          }
+
+          if (now > end) {
+            toast.error('Ujian ini sudah berakhir dan tidak bisa dikerjakan lagi.');
+            navigate('/dashboard');
+            return;
+          }
+        }
+
+        const computedStrictEnd = foundSchedule.isStrictTime && Number.isFinite(end) ? end : null;
+        setStrictEndTimeMs(computedStrictEnd);
+        setSchedule(foundSchedule);
+
+        const existingAttempt = await db.attempts.getByStudentAndExam(user.id, id);
+        if (existingAttempt) {
+          if (existingAttempt.endTime) {
+            clearExamSessionBackup(user.id, id);
+            toast.info('Anda sudah menyelesaikan ujian ini');
+            navigate('/dashboard');
+            return;
+          }
+          const mergedAnswers =
+            localBackup && localBackup.attempt.id === existingAttempt.id
+              ? { ...(existingAttempt.answers || {}), ...(localBackup.answers || {}) }
+              : (existingAttempt.answers || {});
+
+          const activeAttempt = { ...existingAttempt, answers: mergedAnswers };
+          setAttempt(activeAttempt);
+          setAnswers(mergedAnswers);
           
-          const initialQuestionOrder = foundExam.shuffleQuestions
+          const elapsed = Math.floor((Date.now() - activeAttempt.startTime) / 1000);
+          const remaining = (foundSchedule.durationMinutes * 60) - elapsed;
+          setTimeLeft(Math.max(0, remaining));
+
+          saveExamSessionBackup(user.id, id, {
+            exam: foundExam,
+            schedule: foundSchedule,
+            appSettings: settings || null,
+            strictEndTimeMs: computedStrictEnd,
+            attempt: activeAttempt,
+            answers: mergedAnswers,
+          });
+        } else {
+          const initialQuestionOrder = (foundExam.shuffleQuestions || foundSchedule.shuffleQuestions)
             ? shuffleArrayWithSeed(foundExam.questions, `${user.id}-${id}`).map(q => q.id)
             : undefined;
 
@@ -202,84 +361,31 @@ export default function TakeExam() {
             answers: {},
             isGraded: false,
             questionOrder: initialQuestionOrder,
-            korektorId: foundExam.korektorId || admin?.id || 'admin-default'
+            korektorId: foundSchedule.korektorId
           };
-          await db.attempts.add(newAttempt);
+          if (navigator.onLine) {
+            await Promise.race([db.attempts.add(newAttempt), new Promise(r => setTimeout(r, 3000))]);
+          } else {
+            db.attempts.add(newAttempt).catch(() => {});
+          }
           setAttempt(newAttempt);
-          setTimeLeft((foundExam.durationMinutes || 60) * 60);
+          setTimeLeft(foundSchedule.durationMinutes * 60);
+
+          saveExamSessionBackup(user.id, id, {
+            exam: foundExam,
+            schedule: foundSchedule,
+            appSettings: settings || null,
+            strictEndTimeMs: computedStrictEnd,
+            attempt: newAttempt,
+            answers: {},
+          });
         }
-        return;
-      }
-
-      // Regular exam logic: find schedule for this student's class
-      const allSchedules = await db.schedules.getAll();
-      const foundSchedule = allSchedules.find(s => s.examId === id && s.kelas === user.kelas && s.isActive);
-      
-      if (!foundSchedule) {
-        toast.error('Jadwal ujian tidak ditemukan untuk kelas Anda.');
-        navigate('/dashboard');
-        return;
-      }
-
-      const allTimeSlots = await db.timeSlots.getAll();
-      const timeSlot = allTimeSlots.find(ts => ts.id === foundSchedule.timeSlotId);
-
-      const now = Date.now();
-      let start = 0;
-      let end = Infinity;
-      
-      if (foundSchedule.date && timeSlot) {
-        start = new Date(`${foundSchedule.date}T${timeSlot.startTime}`).getTime();
-        end = new Date(`${foundSchedule.date}T${timeSlot.endTime}`).getTime();
-      }
-
-      if (foundSchedule.isStrictTime) {
-        if (now < start) {
-          toast.error(`Ujian ini baru bisa dikerjakan pada ${new Date(foundSchedule.date + 'T00:00:00').toLocaleDateString('id-ID', { dateStyle: 'medium' })} jam ${timeSlot?.startTime}`);
+      } catch (err) {
+        console.warn('Error loading exam from server, trying offline backup:', err);
+        if (!restoreFromBackup()) {
+          toast.error('Gagal memuat data ujian. Pastikan koneksi internet aktif saat pertama kali membuka ujian.');
           navigate('/dashboard');
-          return;
         }
-
-        if (now > end) {
-          toast.error('Ujian ini sudah berakhir dan tidak bisa dikerjakan lagi.');
-          navigate('/dashboard');
-          return;
-        }
-      }
-
-      setSchedule(foundSchedule);
-
-      const existingAttempt = await db.attempts.getByStudentAndExam(user.id, id);
-      if (existingAttempt) {
-        if (existingAttempt.endTime) {
-          toast.info('Anda sudah menyelesaikan ujian ini');
-          navigate('/dashboard');
-          return;
-        }
-        setAttempt(existingAttempt);
-        setAnswers(existingAttempt.answers);
-        
-        const elapsed = Math.floor((Date.now() - existingAttempt.startTime) / 1000);
-        const remaining = (foundSchedule.durationMinutes * 60) - elapsed;
-        setTimeLeft(Math.max(0, remaining));
-      } else {
-        const initialQuestionOrder = (foundExam.shuffleQuestions || foundSchedule.shuffleQuestions)
-          ? shuffleArrayWithSeed(foundExam.questions, `${user.id}-${id}`).map(q => q.id)
-          : undefined;
-
-        const newAttempt: Attempt = {
-          id: `attempt-${Date.now()}`,
-          examId: id,
-          studentId: user.id,
-          startTime: Date.now(),
-          answers: {},
-          isGraded: false,
-          questionOrder: initialQuestionOrder,
-          korektorId: foundSchedule.korektorId
-        };
-        await db.attempts.add(newAttempt);
-        setAttempt(newAttempt);
-        setTimeLeft(foundSchedule.durationMinutes * 60);
       }
     };
     fetchExamData();
@@ -402,7 +508,11 @@ export default function TakeExam() {
         totalScore: finalScaledScore
       };
 
-      await db.attempts.update(finalAttempt);
+      const syncedOnline = await syncAttemptWithTimeout(finalAttempt, 3500);
+      setAttempt(finalAttempt);
+      if (user) {
+        clearExamSessionBackup(user.id, exam.id);
+      }
       setIsConfirmModalOpen(false);
 
       // Stop camera stream safely
@@ -413,7 +523,11 @@ export default function TakeExam() {
 
       await exitFullScreen();
 
-      toast.success('Ujian berhasil dikumpulkan & dinilai otomatis!');
+      if (syncedOnline) {
+        toast.success('Ujian berhasil dikumpulkan & dinilai otomatis!');
+      } else {
+        toast.warning('Koneksi offline: Nilai Anda sudah tercatat dan jawaban akan otomatis dikirim ke server saat internet kembali.');
+      }
 
       setSubmissionResult({
         totalScore: finalScaledScore,
@@ -428,11 +542,11 @@ export default function TakeExam() {
       });
     } catch (error) {
       console.error('Error submitting exam:', error);
-      toast.error('Gagal mengumpulkan ujian. Silakan periksa koneksi internet Anda dan coba lagi.');
+      toast.error('Gagal mengumpulkan ujian. Silakan coba lagi.');
     } finally {
       setIsSubmitting(false);
     }
-  }, [attempt, exam, answers, isSubmitting, takeSnapshot, appSettings]);
+  }, [attempt, exam, answers, isSubmitting, takeSnapshot, appSettings, user]);
 
   const handlePauseSimulation = React.useCallback(async () => {
     if (!attempt || !exam?.isSimulation || isPausing || isSubmitting) return;
@@ -452,7 +566,18 @@ export default function TakeExam() {
       setIsPauseSimModalOpen(false);
       setIsExitSimModalOpen(false);
 
-      await db.attempts.update(pausedAttempt);
+      if (user) {
+        saveExamSessionBackup(user.id, exam.id, {
+          exam,
+          schedule,
+          appSettings,
+          strictEndTimeMs,
+          attempt: pausedAttempt,
+          answers,
+        });
+      }
+
+      const syncedOnline = await syncAttemptWithTimeout(pausedAttempt, 3000);
 
       if ((window as any).localStream) {
         (window as any).localStream.getTracks().forEach((track: any) => track.stop());
@@ -461,7 +586,11 @@ export default function TakeExam() {
       setCameraActive(false);
 
       await exitFullScreen();
-      toast.success('Simulasi dijeda. Anda dapat melanjutkannya kembali dari Dashboard.');
+      if (syncedOnline) {
+        toast.success('Simulasi dijeda. Anda dapat melanjutkannya kembali dari Dashboard.');
+      } else {
+        toast.info('Simulasi dijeda di perangkat (offline) dan akan tersinkron otomatis saat koneksi kembali.');
+      }
       navigate('/dashboard');
     } catch (error) {
       console.error('Error pausing simulation:', error);
@@ -469,7 +598,7 @@ export default function TakeExam() {
     } finally {
       setIsPausing(false);
     }
-  }, [attempt, exam?.isSimulation, isPausing, isSubmitting, answers, timeLeft, navigate]);
+  }, [attempt, exam, schedule, appSettings, strictEndTimeMs, isPausing, isSubmitting, answers, timeLeft, navigate, user]);
 
   const [cameraError, setCameraError] = useState<string | null>(null);
 
@@ -532,20 +661,13 @@ export default function TakeExam() {
   useEffect(() => {
     if (!attempt || attempt.endTime || attempt.isPaused || (!schedule && !exam?.isSimulation)) return;
 
-    const timer = setInterval(async () => {
-      // Check strict time end
-      if (schedule && schedule.isStrictTime && schedule.date) {
-        const allTimeSlots = await db.timeSlots.getAll();
-        const timeSlot = allTimeSlots.find(ts => ts.id === schedule.timeSlotId);
-        if (timeSlot) {
-          const end = new Date(`${schedule.date}T${timeSlot.endTime}`).getTime();
-          if (Date.now() > end) {
-            clearInterval(timer);
-            toast.error('Waktu ujian telah berakhir (Strict Time). Jawaban Anda akan otomatis dikumpulkan.');
-            handleSubmit();
-            return;
-          }
-        }
+    const timer = setInterval(() => {
+      // Check cached strict time end without hitting network every second
+      if (strictEndTimeMs && Date.now() > strictEndTimeMs) {
+        clearInterval(timer);
+        toast.error('Waktu ujian telah berakhir (Strict Time). Jawaban Anda akan otomatis dikumpulkan.');
+        handleSubmit();
+        return;
       }
 
       setTimeLeft((prev) => {
@@ -557,15 +679,15 @@ export default function TakeExam() {
       });
     }, 1000);
 
-    // Ping timer to keep student "online" without taking photos
+    // Ping timer to keep student "online" without taking photos (only when online)
     const pingTimer = setInterval(() => {
-      if (attempt && !attempt.isPaused) {
+      if (attempt && !attempt.isPaused && navigator.onLine) {
         const now = Date.now();
         db.attempts.update({
           ...attempt,
           answers,
           lastActiveAt: now
-        });
+        }).catch(() => {});
         setAttempt(prev => prev ? { ...prev, lastActiveAt: now } : null);
       }
     }, 60000); // Every 60 seconds
@@ -574,7 +696,35 @@ export default function TakeExam() {
       clearInterval(timer);
       clearInterval(pingTimer);
     };
-  }, [attempt?.id, attempt?.endTime, attempt?.isPaused, answers, schedule, exam?.isSimulation, handleSubmit]);
+  }, [attempt?.id, attempt?.endTime, attempt?.isPaused, answers, schedule, strictEndTimeMs, exam?.isSimulation, handleSubmit]);
+
+  // Notify and auto-sync answers on network drop / reconnect during active exam
+  useEffect(() => {
+    if (!attempt || attempt.endTime || attempt.isPaused) return;
+
+    const handleOffline = () => {
+      toast.warning('Koneksi internet terputus. Anda tetap dapat lanjut mengerjakan—jawaban disimpan di perangkat dan akan tersinkron saat online kembali.');
+    };
+
+    const handleOnline = async () => {
+      if (!attempt) return;
+      const synced = await syncAttemptWithTimeout({
+        ...attempt,
+        answers,
+        lastActiveAt: Date.now()
+      }, 4000);
+      if (synced) {
+        toast.success('Koneksi internet kembali! Jawaban berhasil disinkronkan ke server.');
+      }
+    };
+
+    window.addEventListener('offline', handleOffline);
+    window.addEventListener('online', handleOnline);
+    return () => {
+      window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('online', handleOnline);
+    };
+  }, [attempt, answers]);
 
   // Take snapshot when exam starts
   useEffect(() => {
@@ -590,7 +740,9 @@ export default function TakeExam() {
               latestCameraSnapshot: snapshot,
               lastActiveAt: now
             };
-            await db.attempts.update(updatedAttempt);
+            if (navigator.onLine) {
+              db.attempts.update(updatedAttempt).catch(() => {});
+            }
             setAttempt(updatedAttempt);
             setHasTakenInitialSnapshot(true);
           }
@@ -607,6 +759,7 @@ export default function TakeExam() {
     if (isCameraReady && attempt && !attempt.endTime && cameraActive && appSettings?.isContinuousCameraEnabled) {
       const interval = (appSettings.cameraSnapshotInterval || 30) * 1000;
       const timer = setInterval(async () => {
+        if (!navigator.onLine) return;
         const snapshot = takeSnapshot();
         if (snapshot) {
           const now = Date.now();
@@ -616,7 +769,7 @@ export default function TakeExam() {
             latestCameraSnapshot: snapshot,
             lastActiveAt: now
           };
-          await db.attempts.update(updatedAttempt);
+          db.attempts.update(updatedAttempt).catch(() => {});
           setAttempt(updatedAttempt);
         }
       }, interval);
@@ -854,8 +1007,18 @@ export default function TakeExam() {
     
     if (attempt) {
       const updatedAttempt = { ...attempt, answers: newAnswers };
-      db.attempts.update(updatedAttempt);
+      db.attempts.update(updatedAttempt).catch(() => {});
       setAttempt(updatedAttempt);
+      if (user && exam) {
+        saveExamSessionBackup(user.id, exam.id, {
+          exam,
+          schedule,
+          appSettings,
+          strictEndTimeMs,
+          attempt: updatedAttempt,
+          answers: newAnswers,
+        });
+      }
     }
   };
 
@@ -970,7 +1133,17 @@ export default function TakeExam() {
                       };
                       setAttempt(resumedAttempt);
                       setTimeLeft(rem);
-                      await db.attempts.update(resumedAttempt);
+                      if (user) {
+                        saveExamSessionBackup(user.id, exam.id, {
+                          exam,
+                          schedule,
+                          appSettings,
+                          strictEndTimeMs,
+                          attempt: resumedAttempt,
+                          answers,
+                        });
+                      }
+                      await syncAttemptWithTimeout(resumedAttempt, 2500);
 
                       const firstUnansweredIdx = orderedQuestions.findIndex(
                         (q) => !(answers[q.id]?.value || '').trim()

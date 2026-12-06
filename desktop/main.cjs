@@ -7,6 +7,7 @@ const ALLOWED_ORIGIN = new URL(APP_URL).origin;
 let mainWindow = null;
 let isExamLocked = false;
 let isQuitting = false;
+let hasLoadedApp = false;
 const pressedKeys = new Set();
 
 const gotTheLock = app.requestSingleInstanceLock();
@@ -140,9 +141,16 @@ function createWindow() {
     }
   });
 
+  mainWindow.webContents.on('did-finish-load', () => {
+    const currentUrl = mainWindow?.webContents.getURL() || '';
+    if (currentUrl.startsWith(ALLOWED_ORIGIN)) {
+      hasLoadedApp = true;
+    }
+  });
+
   mainWindow.webContents.on('did-fail-load', (_event, errorCode, _errorDescription, _validatedURL, isMainFrame) => {
-    // Ignore benign aborted navigation (-3)
-    if (isMainFrame && errorCode !== -3) {
+    // Ignore benign aborted navigation (-3) or drops after app shell is already loaded
+    if (isMainFrame && errorCode !== -3 && !hasLoadedApp) {
       mainWindow.loadFile(path.join(__dirname, 'offline.html'));
     }
   });
