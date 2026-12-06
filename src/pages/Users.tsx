@@ -99,7 +99,12 @@ export default function Users() {
 
   const confirmDelete = async () => {
     if (deleteId) {
-      await db.users.delete(deleteId);
+      const allAttempts = await db.attempts.getAll();
+      const userAttempts = allAttempts.filter(a => a.studentId === deleteId);
+      await Promise.all([
+        db.users.delete(deleteId),
+        ...userAttempts.map(a => db.attempts.delete(a.id))
+      ]);
       const updatedUsers = await db.users.getAll();
       setUsers(updatedUsers);
       setDeleteId(null);

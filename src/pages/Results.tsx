@@ -13,20 +13,31 @@ export default function Results() {
     const fetchResults = async () => {
       if (!user) return;
 
-      const allAttempts = await db.attempts.getAll();
-      const allExams = await db.exams.getAll();
+      const [allAttempts, allExams] = await Promise.all([
+        db.attempts.getAll(),
+        db.exams.getAll()
+      ]);
 
-      const history = allAttempts
-        .filter(a => a.studentId === user.id && a.endTime)
+      const examMap = new Map(allExams.map(e => [e.id, e]));
+      const studentFinishedAttempts = allAttempts.filter(a => a.studentId === user.id && a.endTime);
+
+      const orphanedAttempts = studentFinishedAttempts.filter(a => !examMap.has(a.examId));
+      if (orphanedAttempts.length > 0) {
+        await Promise.allSettled(orphanedAttempts.map(a => db.attempts.delete(a.id)));
+      }
+
+      const history = studentFinishedAttempts
         .map(a => {
-          const exam = allExams.find(e => e.id === a.examId);
+          const exam = examMap.get(a.examId);
+          if (!exam) return null;
           return {
             ...a,
-            examTitle: exam?.title || 'Ujian Tidak Diketahui',
-            mapel: exam?.mapel || '-',
-            isSimulation: exam?.isSimulation || false
+            examTitle: exam.title || exam.mapel || 'Ujian',
+            mapel: exam.mapel || '-',
+            isSimulation: exam.isSimulation || false
           };
         })
+        .filter((item): item is Attempt & { examTitle: string; mapel: string; isSimulation: boolean } => item !== null)
         .sort((a, b) => (b.endTime || 0) - (a.endTime || 0));
       
       setScoreHistory(history);

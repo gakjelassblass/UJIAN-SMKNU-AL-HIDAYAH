@@ -374,13 +374,25 @@ export default function Exams() {
 
   const confirmDelete = async () => {
     if (deleteId) {
-      await db.exams.delete(deleteId);
-      const updatedExams = await db.exams.getAll();
+      const relatedAttempts = attempts.filter(a => a.examId === deleteId);
+      const relatedSchedules = schedules.filter(s => s.examId === deleteId);
+      await Promise.all([
+        db.exams.delete(deleteId),
+        ...relatedAttempts.map(a => db.attempts.delete(a.id)),
+        ...relatedSchedules.map(s => db.schedules.delete(s.id))
+      ]);
+      const [updatedExams, updatedAttempts, updatedSchedules] = await Promise.all([
+        db.exams.getAll(),
+        db.attempts.getAll(),
+        db.schedules.getAll()
+      ]);
       setExams(updatedExams);
+      setAttempts(updatedAttempts);
+      setSchedules(updatedSchedules);
       setDeleteId(null);
       setIsDeletingAttempt(false);
       setIsDeleting(false);
-      toast.success('Bank soal berhasil dihapus');
+      toast.success('Bank soal dan riwayat terkait berhasil dihapus');
     }
   };
 
@@ -1296,14 +1308,14 @@ Skor: 10`}
                       
                       {expandedSimulationId === exam.id && (
                         <div className="mt-3 bg-gray-50 rounded-md p-3 border border-gray-200">
-                          {attempts.filter(a => a.examId === exam.id && a.endTime).length > 0 ? (
+                          {attempts.filter(a => a.examId === exam.id && a.endTime && students.some(s => s.id === a.studentId)).length > 0 ? (
                             <ul className="divide-y divide-gray-200">
-                              {attempts.filter(a => a.examId === exam.id && a.endTime).map(attempt => {
-                                const student = students.find(s => s.id === attempt.studentId);
+                              {attempts.filter(a => a.examId === exam.id && a.endTime && students.some(s => s.id === a.studentId)).map(attempt => {
+                                const student = students.find(s => s.id === attempt.studentId)!;
                                 return (
                                   <li key={attempt.id} className="py-2 flex items-center justify-between">
                                     <div className="flex flex-col">
-                                      <span className="text-sm font-bold text-gray-900">{student?.name || 'Siswa Tidak Diketahui'}</span>
+                                      <span className="text-sm font-bold text-gray-900">{student.name}</span>
                                       <span className="text-xs text-gray-500">
                                         Selesai: {new Date(attempt.endTime!).toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' })}
                                       </span>

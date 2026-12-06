@@ -126,6 +126,17 @@ export default function Dashboard() {
             }
           }
           
+          const examIds = new Set(allExams.map(e => e.id));
+          const userIds = new Set(allUsers.map(u => u.id));
+          const validAttempts = allAttempts.filter(a => examIds.has(a.examId) && userIds.has(a.studentId));
+
+          if (user.role === 'admin' && allUsers.length > 0) {
+            const orphaned = allAttempts.filter(a => !examIds.has(a.examId) || !userIds.has(a.studentId));
+            if (orphaned.length > 0) {
+              Promise.allSettled(orphaned.map(a => db.attempts.delete(a.id)));
+            }
+          }
+
           setActiveTakers(active);
           setPendingGrading(pending);
           setStats(prev => ({ 
@@ -133,7 +144,7 @@ export default function Dashboard() {
             online: active.length,
             users: allUsers.length,
             exams: allExams.length,
-            attempts: allAttempts.length
+            attempts: validAttempts.length
           }));
         };
 
@@ -163,16 +174,22 @@ export default function Dashboard() {
           
           setAttempts(attemptMap);
 
-          // Populate score history
+          // Populate score history (exclude and clean orphaned attempts whose exam was deleted)
+          const examMap = new Map(allExams.map(e => [e.id, e]));
+          const orphanedStudentAttempts = allAttempts.filter(a => a.studentId === user.id && !examMap.has(a.examId));
+          if (orphanedStudentAttempts.length > 0) {
+            Promise.allSettled(orphanedStudentAttempts.map(a => db.attempts.delete(a.id)));
+          }
+
           const history = allAttempts
-            .filter(a => a.studentId === user.id && a.endTime)
+            .filter(a => a.studentId === user.id && a.endTime && examMap.has(a.examId))
             .map(a => {
-              const exam = allExams.find(e => e.id === a.examId);
+              const exam = examMap.get(a.examId)!;
               return {
                 ...a,
-                examTitle: exam?.title || 'Ujian Tidak Diketahui',
-                mapel: exam?.mapel || '-',
-                isSimulation: exam?.isSimulation || false
+                examTitle: exam.title || exam.mapel || 'Ujian',
+                mapel: exam.mapel || '-',
+                isSimulation: exam.isSimulation || false
               };
             })
             .sort((a, b) => (b.endTime || 0) - (a.endTime || 0));
