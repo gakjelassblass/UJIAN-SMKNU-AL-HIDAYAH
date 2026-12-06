@@ -662,6 +662,47 @@ export default function TakeExam() {
     }
   }, [isFullscreenLockEnabled, isFullscreenUnlockedByShortcut, isCameraReady, isFullscreen, attempt?.endTime, attempt?.isPaused, isPausing, submissionResult]);
 
+  // Sync native Desktop (.exe) Kiosk lock when running inside Electron wrapper
+  useEffect(() => {
+    const bridge = (window as any).electronExamBridge;
+    if (!bridge?.setExamLock) return;
+
+    const shouldLockDesktop = Boolean(
+      isFullscreenLockEnabled &&
+      !isFullscreenUnlockedByShortcut &&
+      isCameraReady &&
+      !attempt?.endTime &&
+      !attempt?.isPaused &&
+      !isPausing &&
+      !submissionResult
+    );
+
+    bridge.setExamLock(shouldLockDesktop);
+    return () => {
+      bridge.setExamLock(false);
+    };
+  }, [isFullscreenLockEnabled, isFullscreenUnlockedByShortcut, isCameraReady, attempt?.endTime, attempt?.isPaused, isPausing, submissionResult]);
+
+  // Listen for native Ctrl + N + H toggle from Electron Desktop (.exe)
+  useEffect(() => {
+    const bridge = (window as any).electronExamBridge;
+    if (!bridge?.onShortcutLockChanged) return;
+
+    const unsubscribe = bridge.onShortcutLockChanged((locked: boolean) => {
+      if (locked) {
+        setIsFullscreenUnlockedByShortcut(false);
+        toast.info('Mode Layar Full Terkunci diaktifkan kembali.');
+      } else {
+        setIsFullscreenUnlockedByShortcut(true);
+        toast.success('Mode Layar Full Terkunci dibuka dengan kombinasi Ctrl + N + H.');
+      }
+    });
+
+    return () => {
+      unsubscribe?.();
+    };
+  }, []);
+
   // Prevent closing tab / navigating away while taking exam (when Fullscreen Lock is enabled by Admin)
   useEffect(() => {
     if (isFullscreenLockEnabled && !isFullscreenUnlockedByShortcut && isCameraReady && !attempt?.endTime && !attempt?.isPaused && !isPausing && !submissionResult) {
@@ -746,6 +787,10 @@ export default function TakeExam() {
           e.preventDefault();
           e.stopPropagation();
           pressedKeysRef.current.clear();
+
+          if ((window as any).electronExamBridge?.isDesktopApp) {
+            return;
+          }
 
           if (!isFullscreenUnlockedByShortcut) {
             setIsFullscreenUnlockedByShortcut(true);

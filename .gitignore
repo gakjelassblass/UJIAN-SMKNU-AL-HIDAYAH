@@ -7,3 +7,5 @@ coverage/
 .env*
 !.env.example
 .wrangler/
+desktop/node_modules/
+desktop/release/
